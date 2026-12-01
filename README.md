@@ -70,3 +70,25 @@ L'applicazione è pubblicata e accessibile tramite GitHub Pages. Essendo una PWA
 ---
 
 *Progetto realizzato nell'ambito del percorso di studi di Informatica, Istituto Tecnico Tecnologico, indirizzo Informatica e Telecomunicazioni.*
+---
+
+
+## 7. Architettura e persistenza dei dati
+
+SoundMarket adotta un layer di persistenza doppio:
+
+- **localStorage** — garantisce il funzionamento offline della PWA (catalogo seed, sessione, carrello, bozze).
+- **Supabase (PostgreSQL cloud)** — database relazionale condiviso tra tutti i dispositivi: le tabelle
+  `utenti`, `articoli`, `trattative`, `messaggi`, `ordini`, `preferiti` replicano il modello logico del
+  diagramma E/R (chiavi primarie/esterne, entità debole `messaggi` con `ON DELETE CASCADE`,
+  tabella associativa N:M `preferiti` con PK composta).
+
+La sincronizzazione è **write-through**: ogni scrittura locale viene replicata sul cloud; gli aggiornamenti
+remoti arrivano via **realtime (`postgres_changes`)** con fallback a polling (25 s). Se la rete cade,
+l'app continua a operare in locale senza errori.
+
+Le immagini degli articoli condivisi sono risolte tramite **API Wikipedia** (cache locale + fallback per
+categoria): nessuna card placeholder. Il layer cloud è silenzioso; il pannello diagnostico si apre con
+`Ctrl+Alt+C` o da console con `SMCloud.open()`.
+
+Deploy: GitHub Pages · Database: Supabase (piano Free) · Immagini: Wikipedia REST API.
