@@ -67,11 +67,6 @@ L'applicazione è stata sviluppata utilizzando tecnologie web standard, senza ri
 
 L'applicazione è pubblicata e accessibile tramite GitHub Pages. Essendo una PWA, è possibile installarla sul dispositivo (desktop o mobile) utilizzando la funzione "Installa applicazione" offerta dal browser, per un'esperienza di utilizzo nativa.
 
----
-
-*Progetto realizzato nell'ambito del percorso di studi di Informatica, Istituto Tecnico Tecnologico, indirizzo Informatica e Telecomunicazioni.*
----
-
 
 ## 7. Architettura e persistenza dei dati
 
@@ -92,3 +87,10 @@ categoria): nessuna card placeholder. Il layer cloud è silenzioso; il pannello 
 `Ctrl+Alt+C` o da console con `SMCloud.open()`.
 
 Deploy: GitHub Pages · Database: Supabase (piano Free) · Immagini: Wikipedia REST API.
+
+
+---
+
+*Progetto realizzato nell'ambito del percorso di studi di Informatica, Istituto Tecnico Tecnologico, indirizzo Informatica e Telecomunicazioni.*
+---
+
