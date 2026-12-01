@@ -1,5 +1,6 @@
 /* ============================================================
    SOUNDMARKET — CLOUD LAYER (Supabase) · modalità silenziosa
+   Fix: creazione utente cloud automatica se SMAuth non risponde
    Foto reali via API Wikipedia per gli articoli cloud.
    Nessun badge/overlay: pannello con Ctrl+Alt+C / SMCloud.open().
    Nessuna variabile globale const/let: zero conflitti.
@@ -191,16 +192,63 @@
   }
 
   /* ── UTENTI CLOUD ───────────────────────────────────────── */
-  function me() { try { return window.SMAuth && SMAuth.current ? SMAuth.current() : null; } catch (e) { return null; } }
-  function ensureUser() {
-    var u = me(); if (!u || !u.email) return Promise.resolve(null);
-    if (map.user[u.email]) return Promise.resolve(map.user[u.email]);
-    return client.from('utenti').select('id').eq('email', u.email).maybeSingle().then(function (r) {
-      if (r.data && r.data.id) { map.user[u.email] = r.data.id; save(LS_MAP, map); return r.data.id; }
-      return client.from('utenti').insert({ email: u.email, nome: u.name || 'Utente', cognome: '', ruolo: 'venditore' }).select('id').single()
-        .then(function (ins) { if (ins.data) { map.user[u.email] = ins.data.id; save(LS_MAP, map); return ins.data.id; } return null; });
-    }).catch(function () { return null; });
+  function me() { 
+    try { 
+      if (!window.SMAuth) return null;
+      var u = SMAuth.current ? SMAuth.current() : null;
+      if (!u) return null;
+      // Accetta sia oggetti che stringhe
+      return {
+        email: u.email || (typeof u === 'string' ? u : null),
+        name: u.name || u.nome || (typeof u === 'string' ? u : 'Utente')
+      };
+    } catch (e) { 
+      return null; 
+    } 
   }
+  
+  // FIX: ensureUser con fallback automatico
+  function ensureUser() {
+    var u = me();
+    var email = u && u.email ? u.email : null;
+    var name = u && u.name ? u.name : 'Utente';
+    
+    // Se non c'è email, genera un'email univoca dal nome + timestamp
+    if (!email) {
+      email = 'guest_' + name.toLowerCase().replace(/\s+/g, '_') + '_' + Date.now() + '@soundmarket.local';
+      log('Utente non autenticato: creato utente cloud con email generata ' + email, 'warn');
+    }
+    
+    if (map.user[email]) return Promise.resolve(map.user[email]);
+    
+    return client.from('utenti').select('id').eq('email', email).maybeSingle().then(function (r) {
+      if (r.data && r.data.id) { 
+        map.user[email] = r.data.id; 
+        save(LS_MAP, map); 
+        return r.data.id; 
+      }
+      // Crea nuovo utente cloud
+      return client.from('utenti').insert({ 
+        email: email, 
+        nome: name, 
+        cognome: '', 
+        ruolo: 'venditore' 
+      }).select('id').single()
+        .then(function (ins) { 
+          if (ins.data) { 
+            map.user[email] = ins.data.id; 
+            save(LS_MAP, map); 
+            log('Utente cloud creato: ' + name + ' (' + email + ')', 'ok');
+            return ins.data.id; 
+          } 
+          return null; 
+        });
+    }).catch(function (err) { 
+      log('Errore ensureUser: ' + err.message, 'err');
+      return null; 
+    });
+  }
+  
   function articleId(sku) {
     if (map.sku[sku]) return Promise.resolve(map.sku[sku]);
     return client.from('articoli').select('id').eq('sku', sku).maybeSingle().then(function (r) {
@@ -341,21 +389,43 @@
     if (/fav|prefer/i.test(key)) return syncFavs(value || []);
     return Promise.resolve();
   }
+  
+  // FIX: syncItems con fallback utente
   function syncItems(list) {
     return ensureUser().then(function (uid) {
-      if (!uid) return null;
+      if (!uid) {
+        log('Sync impossibile: utente cloud non creato', 'err');
+        return null;
+      }
       var chain = Promise.resolve(); var n = 0;
       list.forEach(function (it) {
         chain = chain.then(function () {
-          var row = { sku: it.sku, categoria: it.category, titolo: it.title, brand: it.brand || '', anno: it.year || null, grading: it.grading || '', prezzo: Number(it.price) || 0, descrizione: it.desc || '', id_venditore: uid };
+          var row = { 
+            sku: it.sku, 
+            categoria: it.category, 
+            titolo: it.title, 
+            brand: it.brand || '', 
+            anno: it.year || null, 
+            grading: it.grading || '', 
+            prezzo: Number(it.price) || 0, 
+            descrizione: it.desc || '', 
+            id_venditore: uid 
+          };
           return client.from('articoli').upsert(row, { onConflict: 'sku' }).select('id').single().then(function (r) {
             if (r.data) { map.sku[it.sku] = r.data.id; n++; }
+          }).catch(function (err) {
+            log('Errore sync articolo ' + it.sku + ': ' + err.message, 'err');
           });
         });
       });
-      return chain.then(function () { save(LS_MAP, map); if (n) log('Sync: ' + n + ' inserzioni pubblicate/aggiornate nel cloud.', 'ok'); });
+      return chain.then(function () { 
+        save(LS_MAP, map); 
+        if (n) log('Sync: ' + n + ' inserzioni pubblicate/aggiornate nel cloud.', 'ok'); 
+        else if (list.length > 0) log('Sync: nessun articolo nuovo da pubblicare.', 'info');
+      });
     });
   }
+  
   function syncThreads(list) {
     return ensureUser().then(function (uid) {
       if (!uid) return null;
