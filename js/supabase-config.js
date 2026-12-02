@@ -313,18 +313,25 @@
   }
 
   /* ── PULL: articoli cloud con FOTO REALE (mai placeholder) */
-  function pullItems() {
-    return client.from('articoli').select('*').order('id').then(function (r) {
-      if (r.error) throw r.error;
-      var localSkus = {};
-      (window.SMData ? SMData.ITEMS : []).forEach(function (i) { localSkus[i.sku] = true; });
-      load('sm.userItems', []).forEach(function (i) { localSkus[i.sku] = true; });
-      var sellers = {};
-      return client.from('utenti').select('id,nome').then(function (u) {
-        (u.data || []).forEach(function (x) { sellers[x.id] = x.nome; });
-        var rows = r.data || [];
-        rows.forEach(function (row) { map.sku[row.sku] = row.id; });
-        save(LS_MAP, map);
+ function pullItems() {
+  return client.from('articoli').select('*').order('id').then(function (r) {
+    if (r.error) throw r.error;
+    var localSkus = {};
+    (window.SMData ? SMData.ITEMS : []).forEach(function (i) { localSkus[i.sku] = true; });
+    load('sm.userItems', []).forEach(function (i) { localSkus[i.sku] = true; });
+    var sellers = {};
+    return client.from('utenti').select('id,nome').then(function (u) {
+      (u.data || []).forEach(function (x) { sellers[x.id] = x.nome; });
+      var rows = r.data || [];
+      rows.forEach(function (row) { map.sku[row.sku] = row.id; });
+      save(LS_MAP, map);
+      var fresh = rows.filter(function (row) { 
+        return !localSkus[row.sku] && !window.__pulledSkus[row.sku]; 
+      });
+      window.__pulledSkus = window.__pulledSkus || {};
+      fresh.forEach(function (row) { window.__pulledSkus[row.sku] = true; });
+      var added = 0;
+      var jobs = fresh.map(function (row) {
         var fresh = rows.filter(function (row) { return !localSkus[row.sku]; });
         var added = 0;
         var jobs = fresh.map(function (row) {
