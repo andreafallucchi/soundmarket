@@ -312,8 +312,8 @@
     });
   }
 
-  /* ── PULL: articoli cloud con FOTO REALE (mai placeholder) */
- function pullItems() {
+  /* ── PULL: articoli cloud con FOTO (Wikipedia o placeholder) */
+function pullItems() {
   return client.from('articoli').select('*').order('id').then(function (r) {
     if (r.error) throw r.error;
     var localSkus = {};
@@ -325,40 +325,36 @@
       var rows = r.data || [];
       rows.forEach(function (row) { map.sku[row.sku] = row.id; });
       save(LS_MAP, map);
-      var fresh = rows.filter(function (row) { 
-        return !localSkus[row.sku] && !window.__pulledSkus[row.sku]; 
-      });
       window.__pulledSkus = window.__pulledSkus || {};
+      var fresh = rows.filter(function (row) {
+        return !localSkus[row.sku] && !window.__pulledSkus[row.sku];
+      });
       fresh.forEach(function (row) { window.__pulledSkus[row.sku] = true; });
       var added = 0;
       var jobs = fresh.map(function (row) {
-        var fresh = rows.filter(function (row) { return !localSkus[row.sku]; });
-        var added = 0;
-        var jobs = fresh.map(function (row) {
-          return resolveImage(row).then(function (url) {
-            if (!url) { log('Foto non trovata per ' + row.sku + ': card non mostrata.', 'warn'); return null; }
-            var cat = row.categoria || 'Vinili';
-            SMData.ITEMS.push({
-              sku: row.sku, category: cat, title: row.titolo, brand: row.brand || '', year: row.anno,
-              grading: row.grading || 'Buono', price: Number(row.prezzo) || 0, size: 'M',
-              seller: { name: sellers[row.id_venditore] || 'Venditore cloud', city: 'Cloud', rating: 5, sales: 0, response: '1 h', verified: true, reviews: [] },
-              desc: row.descrizione || '', specs: { 'Brand': row.brand || '—', 'Grading': row.grading || '—', 'Anno': row.anno ? String(row.anno) : '—' },
-              condition: { estetica: 90, meccanica: 95, elettronica: 98, difetti: 'Nessun difetto dichiarato oltre a quanto descritto' },
-              images: [url], audioProfile: window.SMData ? SMData.audioProfile(cat) : null,
-              createdAt: row.created_at ? Date.parse(row.created_at) : now(), verified: true, seed: false, cloud: true
-            });
-            localSkus[row.sku] = true; added++;
-            return true;
+        return resolveImage(row).then(function (url) {
+          var cat = row.categoria || 'Vinili';
+          SMData.ITEMS.push({
+            sku: row.sku, category: cat, title: row.titolo, brand: row.brand || '', year: row.anno,
+            grading: row.grading || 'Buono', price: Number(row.prezzo) || 0, size: 'M',
+            seller: { name: sellers[row.id_venditore] || 'Venditore cloud', city: 'Cloud', rating: 5, sales: 0, response: '1 h', verified: true, reviews: [] },
+            desc: row.descrizione || '', specs: { 'Brand': row.brand || '—', 'Grading': row.grading || '—', 'Anno': row.anno ? String(row.anno) : '—' },
+            condition: { estetica: 90, meccanica: 95, elettronica: 98, difetti: 'Nessun difetto dichiarato oltre a quanto descritto' },
+            images: [url], audioProfile: window.SMData ? SMData.audioProfile(cat) : null,
+            createdAt: row.created_at ? Date.parse(row.created_at) : now(), verified: true, seed: false, cloud: true
           });
-        });
-        return Promise.all(jobs).then(function () {
-          if (added) { log('Pull: ' + added + ' articoli cloud con foto reale aggiunti al catalogo.', 'ok'); rerender(); }
-          return added;
+          localSkus[row.sku] = true; added++;
+          return true;
         });
       });
+      return Promise.all(jobs).then(function () {
+        if (added) { log('Pull: ' + added + ' articoli cloud aggiunti al catalogo.', 'ok'); rerender(); }
+        return added;
+      });
     });
-  }
-  function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
+  });
+}
+function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
 
   /* ── PULL: ordini → notifica al venditore ───────────────── */
   function pullOrders() {
