@@ -324,7 +324,7 @@ function pullItems() {
       (u.data || []).forEach(function (x) { sellers[x.id] = x.nome; });
       var rows = r.data || [];
       rows.forEach(function (row) { map.sku[row.sku] = row.id; });
-      save(LS_MAP, map);
+           save(LS_MAP, map);
       window.__pulledSkus = window.__pulledSkus || {};
       var fresh = rows.filter(function (row) {
         return !localSkus[row.sku] && !window.__pulledSkus[row.sku];
@@ -354,8 +354,8 @@ function pullItems() {
     });
   });
 }
-function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
 
+function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
   /* ── PULL: ordini → notifica al venditore ───────────────── */
   function pullOrders() {
     var u = me(); if (!u) return Promise.resolve(0);
