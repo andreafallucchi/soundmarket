@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "SoundMarket - Marketplace musicale",
+  "short_name": "SoundMarket",
+  "description": "Prototipo didattico di marketplace verticale per strumenti musicali e supporti audio.",
+  "lang": "it-IT",
+  "start_url": "./#/home",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F4F7F8",
+  "theme_color": "#0F4C5C",
+  "icons": [
+    { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

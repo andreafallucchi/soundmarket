@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SoundMarket — Marketplace certificato per la musica usata</title>
-<meta name="description" content="Compravendita C2C di strumenti musicali, vinili e hardware con grading professionale, Protezione Acquisti e pagamenti in escrow.">
+<title>SoundMarket — Prototipo didattico di marketplace musicale</title>
+<meta name="description" content="Prototipo didattico di marketplace musicale: catalogo, annunci, fotografie condivise e flussi dimostrativi di trattativa e acquisto.">
 <meta name="theme-color" content="#0F4C5C">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./assets/icon-192.png">
 
 <!-- Google Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -22,16 +24,17 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230F4C5C'/%3E%3Cpath d='M12 24V9l11-2v13' stroke='%23E8B04B' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='9.5' cy='24' r='3' fill='%23E8B04B'/%3E%3Ccircle cx='20.5' cy='20' r='3' fill='%23E8B04B'/%3E%3C/svg%3E">
 
 <!-- Open Graph -->
-<meta property="og:title" content="SoundMarket — Marketplace certificato per la musica usata">
-<meta property="og:description" content="Strumenti, vinili e hardware con grading professionale e Protezione Acquisti.">
+<meta property="og:title" content="SoundMarket — Prototipo didattico di marketplace musicale">
+<meta property="og:description" content="Un progetto didattico per esplorare un marketplace verticale dedicato alla musica.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://soundmarket.example">
-<meta property="og:image" content="https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=1200&q=80">
+<meta property="og:url" content="https://andreafallucchi.github.io/soundmarket/">
+<meta property="og:image" content="https://andreafallucchi.github.io/soundmarket/assets/soundmarket-social.png">
 
 <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
+<div class="demo-banner" role="note"><strong>PROTOTIPO DIDATTICO</strong><span>Pagamenti, escrow, ordini e tracking sono simulati: nessun addebito o spedizione reale.</span></div>
 <div class="site-top">
   <header class="header" id="appHeader" role="banner"></header>
   <nav class="catbar" id="catBar" aria-label="Categorie"></nav>
@@ -43,13 +46,12 @@
   <div class="footer-grid shell">
     <div class="footer-brand">
       <div class="footer-logo" id="footerLogo"></div>
-      <p class="footer-tag">Piattaforma C2C per la compravendita di beni musicali di seconda mano. Ogni transazione è tutelata da Protezione Acquisti e deposito in escrow.</p>
+      <p class="footer-tag">Prototipo web di marketplace verticale musicale. Le funzioni commerciali sono dimostrative e non sostituiscono servizi reali di pagamento, spedizione o assistenza.</p>
       <div class="footer-trust" id="footerTrust"></div>
       <div class="footer-legal">
-        <strong>SoundMarket S.r.l.</strong><br>
-        Sede legale: Via Montenapoleone 8, 20121 Milano (MI)<br>
-        P.IVA 04871220968 · REA MI-2784512<br>
-        Capitale sociale: € 50.000 i.v.
+        <strong>SoundMarket · progetto didattico</strong><br>
+        Ambiente dimostrativo non commerciale.<br>
+        Gli account e i dati di prova non costituiscono identità verificate.
       </div>
     </div>
     <div class="footer-col">
@@ -75,8 +77,8 @@
     </div>
   </div>
   <div class="footer-base shell">
-    <span>© 2024 SoundMarket S.r.l. — Tutti i diritti riservati.</span>
-    <span class="tabular">P.IVA 04871220968 · SDI: SUBM70N</span>
+    <span>© 2026 SoundMarket · Progetto didattico</span>
+    <span class="tabular">Demo interattiva · nessuna transazione reale</span>
   </div>
 </footer>
 
@@ -94,5 +96,13 @@
 <script src="./js/chat.js"></script>
 <script src="./js/payments.js"></script>
 <script src="./js/app.js"></script>
+<script>
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+        .catch(function (error) { console.warn('Service Worker non registrato:', error); });
+    });
+  }
+</script>
 </body>
 </html>
