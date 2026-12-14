@@ -1,7 +1,8 @@
 /* ============================================================
    SOUNDMARKET — CLOUD LAYER (Supabase) · modalità silenziosa
-   Fix: creazione utente cloud automatica se SMAuth non risponde
-   Foto reali via API Wikipedia per gli articoli cloud.
+   Account demo locale + sincronizzazione catalogo cloud.
+   Foto degli annunci utente in Supabase Storage; Wikipedia è solo fallback
+   per il catalogo dimostrativo privo di fotografie caricate.
    Nessun badge/overlay: pannello con Ctrl+Alt+C / SMCloud.open().
    Nessuna variabile globale const/let: zero conflitti.
    ============================================================ */
@@ -12,10 +13,9 @@
   var SB_URL = 'https://seeumrqtapqnidgqdtmo.supabase.co';
   var SB_KEY = 'sb_publishable_QrWD8lvLk6yUbxQ_hr7npw_D9dDtZx9';
   var SB_DASH = 'https://supabase.com/dashboard/project/seeumrqtapqnidgqdtmo/settings/api-keys';
-  var ENDPOINTS = [
-    'https://seeumrqtapqnidgqdtmo.supabase.co',
-    'https://seeumrqtapqnidggdtmo.supabase.co'
-  ];
+  var STORAGE_BUCKET = 'listing-images';
+  // Un solo endpoint canonico: il precedente fallback conteneva un project-ref errato.
+  var ENDPOINTS = [SB_URL];
   var CAT_FALLBACK = {
     'Chitarre Elettriche': 'Electric guitar',
     'Chitarre Acustiche': 'Acoustic guitar',
@@ -121,6 +121,66 @@
     return step(0);
   }
 
+  // Le immagini caricate dagli utenti vengono persistite nel bucket condiviso,
+  // non come URL blob/data locali al browser del venditore.
+  function readStoredImages(value) {
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch (e) { value = []; }
+    }
+    if (!Array.isArray(value)) return [];
+    return value.map(function (entry) {
+      if (typeof entry === 'string') return entry;
+      return entry && (entry.url || entry.publicUrl || entry.u) || '';
+    }).filter(function (url) { return /^https:\/\//i.test(String(url || '')); }).slice(0, 6);
+  }
+  function resolveImages(row) {
+    var saved = readStoredImages(row.immagini || row.images || row.image_urls);
+    if (saved.length) return Promise.resolve(saved);
+    return resolveImage(row).then(function (url) {
+      if (url) return [url];
+      var cat = row.categoria || 'Vinili';
+      return [window.SMData && SMData.art ? SMData.art(cat, row.titolo || 'Articolo') : ''];
+    });
+  }
+  function imageDataUrlToBlob(dataUrl) {
+    var match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([a-z0-9+/=]+)$/i.exec(String(dataUrl || ''));
+    if (!match) throw new Error('Formato immagine locale non valido. Ricaricare la fotografia.');
+    var mime = match[1].toLowerCase().replace('image/jpg', 'image/jpeg');
+    var binary = atob(match[2]);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    var blob = new Blob([bytes], { type: mime });
+    if (!blob.size || blob.size > 5 * 1024 * 1024) throw new Error('Ogni fotografia deve essere inferiore a 5 MB dopo la compressione.');
+    return blob;
+  }
+  function safePathPart(value) {
+    return String(value || 'listing').replace(/[^a-z0-9_-]/gi, '-').slice(0, 80) || 'listing';
+  }
+  function uploadOneImage(source, sku, index) {
+    if (/^https:\/\//i.test(String(source || ''))) return Promise.resolve(source);
+    if (!/^data:image\//i.test(String(source || ''))) return Promise.resolve(null);
+    if (!client || !client.storage) return Promise.reject(new Error('Supabase Storage non è ancora disponibile.'));
+    var blob;
+    try { blob = imageDataUrlToBlob(source); } catch (e) { return Promise.reject(e); }
+    var ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+    var nonce = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+    var path = 'listings/' + safePathPart(sku) + '/' + nonce + '-' + index + '.' + ext;
+    return client.storage.from(STORAGE_BUCKET).upload(path, blob, {
+      cacheControl: '31536000', contentType: blob.type, upsert: false
+    }).then(function (result) {
+      if (result.error) throw result.error;
+      var publicResult = client.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+      var publicUrl = publicResult && publicResult.data && publicResult.data.publicUrl;
+      if (!publicUrl) throw new Error('Supabase non ha restituito l’URL pubblico della fotografia.');
+      return publicUrl;
+    });
+  }
+  function uploadListingImages(images, sku) {
+    var list = Array.isArray(images) ? images.slice(0, 6) : [];
+    return Promise.all(list.map(function (source, index) { return uploadOneImage(source, sku, index); }))
+      .then(function (urls) { return urls.filter(Boolean); });
+  }
+
   /* ── STILI (solo pannello e toast, nessun badge) ────────── */
   var css = '' +
     ':root{--smc-teal:#0F4C5C;--smc-teal-d:#0A3540;--smc-teal-x:#062A33;--smc-amber:#E8B04B;--smc-ink:#EAF2F4;--smc-mut:#8FB0B8;--smc-ok:#3ECF8E;--smc-warn:#F5A623;--smc-err:#FF6B6B;--smc-info:#5BC0EB;}' +
@@ -207,18 +267,18 @@
     } 
   }
   
-  // FIX: ensureUser con fallback automatico
+  // Crea/recupera un profilo cloud associato all'account locale dimostrativo.
   function ensureUser() {
     var u = me();
     var email = u && u.email ? u.email : null;
     var name = u && u.name ? u.name : 'Utente';
     
-    // Se non c'è email, genera un'email univoca dal nome + timestamp
+    // Non creare profili cloud fittizi: la pubblicazione richiede un account locale.
     if (!email) {
-      email = 'guest_' + name.toLowerCase().replace(/\s+/g, '_') + '_' + Date.now() + '@soundmarket.local';
-      log('Utente non autenticato: creato utente cloud con email generata ' + email, 'warn');
+      log('Sincronizzazione sospesa: accedere a un account prima di pubblicare.', 'warn');
+      return Promise.resolve(null);
     }
-    
+    email = String(email).trim().toLowerCase();
     if (map.user[email]) return Promise.resolve(map.user[email]);
     
     return client.from('utenti').select('id').eq('email', email).maybeSingle().then(function (r) {
@@ -312,48 +372,74 @@
     });
   }
 
-  /* ── PULL: articoli cloud con FOTO (Wikipedia o placeholder) */
-function pullItems() {
-  return client.from('articoli').select('*').order('id').then(function (r) {
-    if (r.error) throw r.error;
-    var localSkus = {};
-    (window.SMData ? SMData.ITEMS : []).forEach(function (i) { localSkus[i.sku] = true; });
-    load('sm.userItems', []).forEach(function (i) { localSkus[i.sku] = true; });
-    var sellers = {};
-    return client.from('utenti').select('id,nome').then(function (u) {
-      (u.data || []).forEach(function (x) { sellers[x.id] = x.nome; });
-      var rows = r.data || [];
-      rows.forEach(function (row) { map.sku[row.sku] = row.id; });
-           save(LS_MAP, map);
-      window.__pulledSkus = window.__pulledSkus || {};
-      var fresh = rows.filter(function (row) {
-        return !localSkus[row.sku] && !window.__pulledSkus[row.sku];
-      });
-      fresh.forEach(function (row) { window.__pulledSkus[row.sku] = true; });
-      var added = 0;
-      var jobs = fresh.map(function (row) {
-        return resolveImage(row).then(function (url) {
-          var cat = row.categoria || 'Vinili';
-          SMData.ITEMS.push({
-            sku: row.sku, category: cat, title: row.titolo, brand: row.brand || '', year: row.anno,
-            grading: row.grading || 'Buono', price: Number(row.prezzo) || 0, size: 'M',
-            seller: { name: sellers[row.id_venditore] || 'Venditore cloud', city: 'Cloud', rating: 5, sales: 0, response: '1 h', verified: true, reviews: [] },
-            desc: row.descrizione || '', specs: { 'Brand': row.brand || '—', 'Grading': row.grading || '—', 'Anno': row.anno ? String(row.anno) : '—' },
-            condition: { estetica: 90, meccanica: 95, elettronica: 98, difetti: 'Nessun difetto dichiarato oltre a quanto descritto' },
-            images: [url], audioProfile: window.SMData ? SMData.audioProfile(cat) : null,
-            createdAt: row.created_at ? Date.parse(row.created_at) : now(), verified: true, seed: false, cloud: true
+  /* ── PULL: articoli cloud e fotografie condivise ─────────── */
+  function pullItems() {
+    return client.from('articoli').select('*').order('id').then(function (r) {
+      if (r.error) throw r.error;
+      var localItems = load('sm.userItems', []);
+      var localBySku = {};
+      localItems.forEach(function (item) { localBySku[item.sku] = item; });
+      var seedSkus = {};
+      (window.SMData ? SMData.ITEMS : []).forEach(function (item) { seedSkus[item.sku] = true; });
+      var sellers = {};
+      return client.from('utenti').select('id,nome,email').then(function (u) {
+        if (u.error) throw u.error;
+        (u.data || []).forEach(function (user) {
+          sellers[user.id] = { name: user.nome || 'Venditore', email: user.email || '' };
+        });
+        var rows = r.data || [];
+        rows.forEach(function (row) { if (row.sku) map.sku[row.sku] = row.id; });
+        save(LS_MAP, map);
+        var added = 0, updated = 0;
+        var jobs = rows.map(function (row) {
+          if (!row.sku || seedSkus[row.sku]) return Promise.resolve(false);
+          var owner = sellers[row.id_venditore] || { name: 'Venditore cloud', email: '' };
+          return resolveImages(row).then(function (images) {
+            var cloudItem = {
+              sku: row.sku,
+              category: row.categoria || 'Vinili',
+              title: row.titolo || 'Articolo senza titolo',
+              brand: row.brand || '',
+              year: row.anno || null,
+              grading: row.grading || 'Buono',
+              price: Number(row.prezzo) || 0,
+              size: 'M',
+              seller: { name: owner.name, city: 'Cloud', rating: 5, sales: 0, response: '1 h', verified: false, reviews: [] },
+              sellerEmail: owner.email,
+              desc: row.descrizione || '',
+              specs: { Brand: row.brand || '—', Grading: row.grading || '—', Anno: row.anno ? String(row.anno) : '—' },
+              condition: { estetica: 90, meccanica: 95, elettronica: 98, difetti: 'Nessun difetto dichiarato oltre a quanto descritto' },
+              images: images,
+              audioProfile: window.SMData ? SMData.audioProfile(row.categoria || 'Vinili') : null,
+              createdAt: row.created_at ? Date.parse(row.created_at) : now(),
+              verified: false,
+              seed: false,
+              cloud: true
+            };
+            var existing = localBySku[row.sku];
+            if (existing && !existing.cloud) return false; // non sovrascrivere una bozza locale non ancora sincronizzata
+            if (existing) {
+              Object.assign(existing, cloudItem);
+              updated++;
+            } else {
+              localItems.push(cloudItem);
+              localBySku[row.sku] = cloudItem;
+              added++;
+            }
+            return true;
           });
-          localSkus[row.sku] = true; added++;
-          return true;
+        });
+        return Promise.all(jobs).then(function () {
+          if (added || updated) {
+            save('sm.userItems', localItems);
+            log('Catalogo cloud aggiornato: ' + added + ' nuove inserzioni, ' + updated + ' aggiornate (foto condivise incluse).', 'ok');
+            rerender();
+          }
+          return added + updated;
         });
       });
-      return Promise.all(jobs).then(function () {
-        if (added) { log('Pull: ' + added + ' articoli cloud aggiunti al catalogo.', 'ok'); rerender(); }
-        return added;
-      });
     });
-  });
-}
+  }
 
 function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
   /* ── PULL: ordini → notifica al venditore ───────────────── */
@@ -384,51 +470,105 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
   }
 
   /* ── WRITE-THROUGH: locale → cloud ──────────────────────── */
-  function syncKey(key, value) {
+  function syncKey(key, value, previous) {
     if (!client) return Promise.resolve();
-    if (key === 'sm.userItems') return syncItems(value || []);
+    if (key === 'sm.userItems') return syncItems(value || [], previous || []);
     if (key.indexOf('sm.threads.') === 0) return syncThreads(value || []);
     if (/orders|ordini/i.test(key)) return syncOrders(value || []);
     if (/fav|prefer/i.test(key)) return syncFavs(value || []);
     return Promise.resolve();
   }
   
-  // FIX: syncItems con fallback utente
-  function syncItems(list) {
+  // Le inserzioni condivise includono ora gli URL persistenti nel bucket listing-images.
+  function syncItems(list, previous) {
+    var activeUser = me();
+    if (!activeUser || !activeUser.email) {
+      log('Sincronizzazione annunci sospesa: sessione utente non disponibile.', 'warn');
+      return Promise.resolve(null);
+    }
+    var email = String(activeUser.email).trim().toLowerCase();
+    var owned = (list || []).filter(function (item) {
+      return item && item.sku && !item.seed && item.sellerEmail && String(item.sellerEmail).trim().toLowerCase() === email;
+    });
     return ensureUser().then(function (uid) {
-      if (!uid) {
-        log('Sync impossibile: utente cloud non creato', 'err');
-        return null;
-      }
-      var chain = Promise.resolve(); var n = 0;
-      list.forEach(function (it) {
+      if (!uid) throw new Error('Profilo venditore cloud non disponibile.');
+      var chain = Promise.resolve();
+      var savedCount = 0;
+      owned.forEach(function (item) {
         chain = chain.then(function () {
-          var row = { 
-            sku: it.sku, 
-            categoria: it.category, 
-            titolo: it.title, 
-            brand: it.brand || '', 
-            anno: it.year || null, 
-            grading: it.grading || '', 
-            prezzo: Number(it.price) || 0, 
-            descrizione: it.desc || '', 
-            id_venditore: uid 
-          };
-          return client.from('articoli').upsert(row, { onConflict: 'sku' }).select('id').single().then(function (r) {
-            if (r.data) { map.sku[it.sku] = r.data.id; n++; }
-          }).catch(function (err) {
-            log('Errore sync articolo ' + it.sku + ': ' + err.message, 'err');
+          return uploadListingImages(item.images, item.sku).then(function (imageUrls) {
+            if ((item.images || []).length && !imageUrls.length) {
+              throw new Error('Nessuna fotografia valida da sincronizzare per ' + item.sku + '.');
+            }
+            if (imageUrls.length) item.images = imageUrls;
+            var row = {
+              sku: item.sku,
+              categoria: item.category,
+              titolo: item.title,
+              brand: item.brand || '',
+              anno: item.year || null,
+              grading: item.grading || '',
+              prezzo: Number(item.price) || 0,
+              descrizione: item.desc || '',
+              id_venditore: uid,
+              immagini: imageUrls
+            };
+            // Evita che un conflitto SKU trasferisca o sovrascriva l'annuncio
+            // di un altro venditore. La verifica resta dimostrativa finché
+            // l'app non usa Supabase Auth + policy RLS per proprietario.
+            return client.from('articoli').select('id,id_venditore').eq('sku', item.sku).maybeSingle().then(function (found) {
+              if (found.error) throw found.error;
+              var write;
+              if (found.data) {
+                if (String(found.data.id_venditore || '') !== String(uid)) {
+                  throw new Error('Codice annuncio già associato a un altro venditore: ' + item.sku + '.');
+                }
+                write = client.from('articoli').update(row).eq('id', found.data.id).eq('id_venditore', uid).select('id').single();
+              } else {
+                write = client.from('articoli').insert(row).select('id').single();
+              }
+              return write.then(function (result) {
+                if (result.error) throw result.error;
+                if (result.data && result.data.id) map.sku[item.sku] = result.data.id;
+                savedCount++;
+              });
+            });
+          }).catch(function (error) {
+            log('Errore sync articolo ' + item.sku + ': ' + netHint(error), 'err');
+            throw error;
           });
         });
       });
-      return chain.then(function () { 
-        save(LS_MAP, map); 
-        if (n) log('Sync: ' + n + ' inserzioni pubblicate/aggiornate nel cloud.', 'ok'); 
-        else if (list.length > 0) log('Sync: nessun articolo nuovo da pubblicare.', 'info');
+      return chain.then(function () {
+        // Dopo l'upload sostituisce le data URL locali con URL permanenti, riducendo il peso
+        // di localStorage e facendo sì che ogni browser utilizzi la stessa risorsa.
+        try { localStorage.setItem('sm.userItems', JSON.stringify(list || [])); }
+        catch (e) { log('Impossibile aggiornare la cache locale delle inserzioni: ' + e.message, 'warn'); }
+        save(LS_MAP, map);
+        var currentSkus = {};
+        owned.forEach(function (item) { currentSkus[item.sku] = true; });
+        var removed = (previous || []).filter(function (item) {
+          return item && item.sku && !item.seed && item.sellerEmail &&
+            String(item.sellerEmail).trim().toLowerCase() === email && !currentSkus[item.sku];
+        });
+        var deletionChain = Promise.resolve();
+        removed.forEach(function (item) {
+          deletionChain = deletionChain.then(function () {
+            return client.from('articoli').delete().eq('sku', item.sku).eq('id_venditore', uid).then(function (result) {
+              if (result.error) throw result.error;
+              delete map.sku[item.sku];
+            });
+          });
+        });
+        return deletionChain.then(function () {
+          save(LS_MAP, map);
+          if (savedCount || removed.length) log('Cloud sincronizzato: ' + savedCount + ' inserzioni aggiornate, ' + removed.length + ' rimosse.', 'ok');
+          return { saved: savedCount, removed: removed.length };
+        });
       });
     });
   }
-  
+
   function syncThreads(list) {
     return ensureUser().then(function (uid) {
       if (!uid) return null;
@@ -500,14 +640,22 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
   function hookStore() {
     if (!window.SMU || !SMU.store || SMU.store.__cloudHooked) return;
     var origSet = SMU.store.set.bind(SMU.store);
+    var origGet = SMU.store.get.bind(SMU.store);
     SMU.store.set = function (k, v) {
+      var previous = k === 'sm.userItems' ? origGet(k, []) : null;
       var r = origSet(k, v);
       if (client && typeof k === 'string' && k.indexOf('sm.') === 0 && k.indexOf('sm.sb.') !== 0 && k.indexOf('sm.photo') !== 0) {
         clearTimeout(syncTimer);
         syncTimer = setTimeout(function () {
           setStatus('sync');
-          syncKey(k, v).catch(function (e) { log('Sync fallita (' + k + '): ' + e.message, 'err'); queueRetry(k, v); })
-            .then(function () { setStatus('online'); state.lastSync = now(); refreshCounts(); });
+          syncKey(k, v, previous).then(function () {
+            setStatus('online'); state.lastSync = now(); refreshCounts();
+          }).catch(function (e) {
+            setStatus('offline');
+            log('Sync fallita (' + k + '): ' + netHint(e), 'err');
+            if (k === 'sm.userItems') toast('Annuncio salvato nel browser, ma non ancora condiviso. Verifica la connessione Supabase e Storage.', 'warning');
+            queueRetry(k, v, previous);
+          });
         }, 450);
       }
       return r;
@@ -515,11 +663,27 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
     SMU.store.__cloudHooked = true;
   }
   var pending = [];
-  function queueRetry(k, v) { pending.push([k, v]); clearTimeout(retryTimer); retryTimer = setTimeout(flushRetry, 15000); }
+  function queueRetry(k, v, previous) {
+    pending.push([k, v, previous]);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(flushRetry, 15000);
+  }
   function flushRetry() {
     if (!client || !pending.length) return;
     var job = pending.shift();
-    syncKey(job[0], job[1]).catch(function () { queueRetry(job[0], job[1]); });
+    setStatus('sync');
+    syncKey(job[0], job[1], job[2]).then(function () {
+      state.lastSync = now();
+      setStatus('online');
+      refreshCounts();
+      if (pending.length) { clearTimeout(retryTimer); retryTimer = setTimeout(flushRetry, 1500); }
+    }).catch(function (error) {
+      setStatus('offline');
+      log('Nuovo tentativo di sincronizzazione non riuscito: ' + netHint(error), 'warn');
+      pending.push(job);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(flushRetry, 15000);
+    });
   }
 
   /* ── REALTIME + POLLING FALLBACK ────────────────────────── */
@@ -725,6 +889,15 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
     return seedIfEmpty(false).then(function () {
       return pullItems();
     }).then(function () {
+      // Un errore nel caricamento immagini non deve essere interpretato come
+      // indisponibilità dell'intero database: la connessione resta attiva.
+      return syncItems(load('sm.userItems', [])).catch(function (error) {
+        log('Annunci locali non ancora sincronizzati: ' + netHint(error), 'err');
+        toast('Connessione al database attiva, ma uno o più annunci non sono stati sincronizzati. Controlla Storage e la migrazione immagini.', 'warning');
+        queueRetry('sm.userItems', load('sm.userItems', []), []);
+        return null;
+      });
+    }).then(function () {
       return pullOrders();
     }).then(function () {
       subscribe();
@@ -780,7 +953,9 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
   window.SMCloud = {
     get client() { return client; },
     get state() { return state; },
-    sync: function () { return pullItems().then(function () { return pullOrders(); }).then(refreshCounts); },
+    sync: function () { return pullItems().then(function () { return syncItems(load('sm.userItems', [])); }).then(function () { return pullOrders(); }).then(refreshCounts); },
+    uploadImages: uploadListingImages,
+    syncItems: function () { return syncItems(load('sm.userItems', [])); },
     seed: function () { return seedIfEmpty(true).then(refreshCounts); },
     open: openPanel
   };
