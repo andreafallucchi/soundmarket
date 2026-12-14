@@ -22,7 +22,47 @@ const SMApp = (() => {
   const statusMap = () => store.get(K.st, {});
   const setStatus = (sku, v) => { const m = statusMap(); if (v) m[sku] = v; else delete m[sku]; store.set(K.st, m); };
   const userItems = () => store.get(K.it, []);
-  const saveItems = (l) => store.set(K.it, l);
+
+const saveItems = (l) => {
+  const previous = userItems();
+  const saved = store.set(K.it, l);
+
+  const cloud = window.SMCloud;
+
+  // Sincronizzazione esplicita con Supabase.
+  if (
+    cloud &&
+    cloud.client &&
+    typeof cloud.syncItems === 'function'
+  ) {
+    cloud.syncItems(l, previous)
+      .then((result) => {
+        if (result && (result.saved || result.removed)) {
+          console.info(
+            '[SoundMarket] Annunci sincronizzati:',
+            result
+          );
+        }
+      })
+      .catch((error) => {
+        console.error(
+          '[SoundMarket] Errore sincronizzazione:',
+          error
+        );
+
+        const message = error && error.message
+          ? error.message
+          : 'Errore sconosciuto';
+
+        SMU.toast(
+          'Annuncio salvato localmente ma non condiviso: ' + message,
+          { type: 'warning' }
+        );
+      });
+  }
+
+  return saved;
+};
   const orders = () => { const u = SMAuth.current(); return u ? store.get(K.or + u.id, []) : []; };
   const saveOrders = (l) => { const u = SMAuth.current(); if (u) store.set(K.or + u.id, l); };
   const favs = () => { const u = SMAuth.current(); return u ? store.get('sm.favs.' + u.id, []) : []; };
