@@ -490,6 +490,23 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
     var owned = (list || []).filter(function (item) {
       return item && item.sku && !item.seed && item.sellerEmail && String(item.sellerEmail).trim().toLowerCase() === email;
     });
+     var owned = (list || []).filter(function (item) {
+  return item && item.sku && !item.seed &&
+    item.sellerEmail &&
+    String(item.sellerEmail).trim().toLowerCase() === email;
+});
+
+// DIAGNOSTICA SINCRONIZZAZIONE
+log(
+  'Sincronizzazione annunci: ' +
+  owned.length +
+  ' annunci associati all’account ' +
+  email + '.',
+  owned.length ? 'info' : 'warn'
+);
+
+return ensureUser().then(function (uid) {
+  if (!uid) throw new Error('Profilo venditore cloud non disponibile.');
     return ensureUser().then(function (uid) {
       if (!uid) throw new Error('Profilo venditore cloud non disponibile.');
       var chain = Promise.resolve();
@@ -644,7 +661,14 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
     SMU.store.set = function (k, v) {
       var previous = k === 'sm.userItems' ? origGet(k, []) : null;
       var r = origSet(k, v);
-      if (client && typeof k === 'string' && k.indexOf('sm.') === 0 && k.indexOf('sm.sb.') !== 0 && k.indexOf('sm.photo') !== 0) {
+      if (
+  client &&
+  typeof k === 'string' &&
+  k !== 'sm.userItems' &&
+  k.indexOf('sm.') === 0 &&
+  k.indexOf('sm.sb.') !== 0 &&
+  k.indexOf('sm.photo') !== 0
+) {
         clearTimeout(syncTimer);
         syncTimer = setTimeout(function () {
           setStatus('sync');
@@ -955,7 +979,17 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
     get state() { return state; },
     sync: function () { return pullItems().then(function () { return syncItems(load('sm.userItems', [])); }).then(function () { return pullOrders(); }).then(refreshCounts); },
     uploadImages: uploadListingImages,
-    syncItems: function () { return syncItems(load('sm.userItems', [])); },
+    syncItems: function (list, previous) {
+  return syncItems(
+    Array.isArray(list)
+      ? list
+      : load('sm.userItems', []),
+
+    Array.isArray(previous)
+      ? previous
+      : []
+  );
+},
     seed: function () { return seedIfEmpty(true).then(refreshCounts); },
     open: openPanel
   };
