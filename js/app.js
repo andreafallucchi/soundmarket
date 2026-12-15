@@ -432,8 +432,23 @@ const saveItems = (l) => {
     const u = SMAuth.current();
     const ex = editId ? reviews().find(r => r.id === editId) : null;
     const draft = { rating: ex?ex.rating:5, sub:{ comunicazione: ex?(ex.sub||{}).comunicazione||5:5, imballaggio: ex?(ex.sub||{}).imballaggio||5:5, conformita: ex?(ex.sub||{}).conformita||5:5 } };
-    const picker = (key, val, small) => '<div class="star-picker' + (small?' sm':'') + '" data-pick="' + key + '">' +
-      [1,2,3,4,5].map(n => '<button type="button" data-val="' + n + '" class="' + (n<=val?'on':'') + '" aria-label="' + n + ' stelle">' + I.star(n<=val, small?16:20) + '</button>').join('') + '</div>';
+    const ratingLabels = { 1:'Scarso', 2:'Insufficiente', 3:'Discreto', 4:'Molto buono', 5:'Eccellente' };
+    const fieldLabels = {
+      rating:'Valutazione complessiva',
+      comunicazione:'Comunicazione con il venditore',
+      imballaggio:'Qualità dell’imballaggio',
+      conformita:'Conformità alla descrizione'
+    };
+    const picker = (key, val, small) => '<div class="star-control">' +
+      '<div class="star-picker' + (small?' sm':'') + '" data-pick="' + key + '" role="group" aria-label="' + fieldLabels[key] + '">' +
+      [1,2,3,4,5].map(n =>
+        '<button type="button" data-val="' + n + '" class="' + (n<=val?'on':'') +
+        '" aria-label="Seleziona ' + n + (n===1?' stella':' stelle') +
+        '" aria-pressed="' + (n===val?'true':'false') + '" tabindex="' + (n===val?'0':'-1') +
+        '" title="' + n + ' su 5">' + I.star(n<=val, small?18:22) + '</button>'
+      ).join('') + '</div>' +
+      '<span class="star-value" data-pick-value="' + key + '" aria-live="polite">' + val + '/5 · ' + ratingLabels[val] + '</span>' +
+      '</div>';
     SMU.openModal(ex ? 'Modifica recensione' : 'Scrivi una recensione',
       '<div style="display:flex;gap:12px;align-items:center;margin-bottom:16px"><img src="' + esc(it.images[0]) + '" alt="" style="width:46px;height:60px;object-fit:cover;border-radius:4px;border:1px solid var(--border)" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=\'' + SMData.art(it.category,it.title) + '\'">' +
       '<div style="min-width:0"><div class="semi sm">' + esc(it.title) + '</div><div class="xs light">@' + esc(sName(it.seller)) + (orderId?' · ordine ' + esc(orderId):'') + '</div></div></div>' +
@@ -449,15 +464,48 @@ const saveItems = (l) => {
     const root = $('#modalRoot');
     $$('[data-pick]', root).forEach(p => {
       const key = p.dataset.pick;
-      const paint = (v) => $$('button', p).forEach(b => { const n = Number(b.dataset.val); b.classList.toggle('on', n<=v); b.innerHTML = I.star(n<=v, key==='rating'?20:16); });
-      p.addEventListener('mouseover', e => { const b = e.target.closest('button'); if (b) paint(Number(b.dataset.val)); });
-      p.addEventListener('mouseleave', () => paint(key==='rating'?draft.rating:draft.sub[key]));
+      const selectedValue = () => key==='rating' ? draft.rating : draft.sub[key];
+      const paint = (v) => {
+        $$('button[data-val]', p).forEach(b => {
+          const n = Number(b.dataset.val);
+          b.classList.toggle('on', n<=v);
+          b.setAttribute('aria-pressed', n===v ? 'true' : 'false');
+          b.tabIndex = n===v ? 0 : -1;
+          b.innerHTML = I.star(n<=v, key==='rating'?22:18);
+        });
+        const value = p.parentElement.querySelector('[data-pick-value="' + key + '"]');
+        if (value) value.textContent = v + '/5 · ' + ratingLabels[v];
+      };
+      p.addEventListener('pointerover', e => {
+        if (e.pointerType === 'touch') return;
+        const b = e.target.closest('button[data-val]');
+        if (b) paint(Number(b.dataset.val));
+      });
+      p.addEventListener('pointerleave', () => paint(selectedValue()));
       p.addEventListener('click', e => {
-        const b = e.target.closest('button'); if (!b) return;
+        const b = e.target.closest('button[data-val]');
+        if (!b) return;
+        e.preventDefault();
         const v = Number(b.dataset.val);
         if (key === 'rating') draft.rating = v; else draft.sub[key] = v;
         paint(v);
       });
+      p.addEventListener('keydown', e => {
+        const currentButton = e.target.closest('button[data-val]');
+        if (!currentButton) return;
+        let v = Number(currentButton.dataset.val);
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') v = Math.min(5, v + 1);
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') v = Math.max(1, v - 1);
+        else if (e.key === 'Home') v = 1;
+        else if (e.key === 'End') v = 5;
+        else return;
+        e.preventDefault();
+        if (key === 'rating') draft.rating = v; else draft.sub[key] = v;
+        paint(v);
+        const next = p.querySelector('button[data-val="' + v + '"]');
+        if (next) next.focus();
+      });
+      paint(selectedValue());
     });
     root.__revDraft = draft;
     I.hydrate(root);
