@@ -341,8 +341,8 @@ const saveItems = (l) => {
       '<div style="margin-top:22px"><div class="block-title">Descrizione del venditore</div><p class="desc-p">' + esc(it.desc) + '</p></div>' +
       '<div class="block-title" style="margin-top:22px">Valutazione stato d\u2019uso</div><div class="condition-grid">' + condItem('Estetica',cond.estetica) + condItem('Meccanica',cond.meccanica) + condItem('Elettronica',cond.elettronica) + '</div>' +
       '<div class="escrow-note" style="margin-top:10px;background:var(--warning-bg);border-color:#F1D9A8;color:var(--warning)">' + I.get('info',15) + '<span><b>Difetti segnalati:</b> ' + esc(cond.difetti) + '</span></div>' +
-      '<div class="sc-player"><div class="block-title" style="margin:0;display:flex;align-items:center;gap:7px">' + I.get('headphones',14) + 'Anteprima audio · ' + esc((it.audioProfile||SMData.audioProfile(it.category)).label) + '</div>' +
-      '<div class="sc-wave" id="scWave"></div><div class="sc-controls"><button class="sc-play" data-action="audio-play" data-sku="' + esc(it.sku) + '" id="scPlayBtn">' + I.get('play',18) + '</button><span class="sc-time" id="scTime">0:00 / 0:08</span><span class="xs light" style="margin-left:auto">Sintesi Web Audio</span></div></div>' +
+      '<div class="sc-player"><div class="block-title" style="margin:0;display:flex;align-items:center;gap:7px">' + I.get('headphones',14) + 'Anteprima audio · ' + esc(SMData.audioProfile(it.category).label) + '</div>' +
+      '<div class="sc-wave" id="scWave" aria-hidden="true"></div><div class="sc-controls"><button class="sc-play" data-action="audio-play" data-sku="' + esc(it.sku) + '" id="scPlayBtn" aria-label="Riproduci anteprima audio">' + I.get('play',18) + '</button><span class="sc-time" id="scTime">0:00 / 0:08</span><span class="sc-note">' + (['CD','Vinili'].includes(it.category) ? 'Composizione originale · non è un estratto dell’album' : 'Demo sonora sintetica dello strumento') + '</span></div></div>' +
       '<div class="price-chart-box"><div class="block-title" style="display:flex;align-items:center;gap:7px">' + I.get('trending',14) + 'Andamento prezzo usato · 12 mesi</div><canvas id="priceChart"></canvas></div>' +
       '<div style="margin-top:22px"><div class="block-title">Specifiche tecniche</div><table class="spec-table">' + specs +
       '<tr><td>Categoria</td><td>' + esc(it.category) + '</td></tr><tr><td>Grading dichiarato</td><td>' + esc(it.grading) + '</td></tr>' +
@@ -573,64 +573,285 @@ const saveItems = (l) => {
     SMU.closeModal(); patchReviews(r.sku); SMU.toast('Risposta pubblicata.', { type:'success' });
   };
 
-  /* ---------- audio ---------- */
+  /* ---------- audio: anteprime originali generate con Web Audio ---------- */
   let audioCtx = null, audioNodes = [], audioPlaying = false, audioTimer = null;
-  const stopAudio = () => {
-    audioNodes.forEach(n => { try { n.stop(); } catch(e){} });
-    audioNodes = []; audioPlaying = false;
-    if (audioTimer) { clearInterval(audioTimer); audioTimer = null; }
-    const b = $('#scPlayBtn'); if (b) b.innerHTML = I.get('play',18);
-    const w = $('#scWave'); if (w) Array.from(w.children).forEach(x => x.classList.remove('played'));
-    const t = $('#scTime'); if (t) t.textContent = '0:00 / 0:08';
-  };
-  const playAudio = (sku) => {
-    const it = findItem(sku); if (!it) return;
-    if (audioPlaying) { stopAudio(); return; }
-    const p = it.audioProfile || SMData.audioProfile(it.category);
-    try { if (!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
-    catch(e) { SMU.toast('Audio non supportato dal browser.', { type:'warning' }); return; }
-    audioPlaying = true;
-    const b = $('#scPlayBtn'); if (b) b.innerHTML = I.get('pause',18);
+  let audioStartedAt = 0, audioCurrentSku = null;
+  const AUDIO_DURATION = 8;
+
+  const resetAudioUI = () => {
+    const button = $('#scPlayBtn'); if (button) button.innerHTML = I.get('play',18);
     const wave = $('#scWave');
-    if (wave) { wave.innerHTML = ''; for (let i=0;i<48;i++){ const x=document.createElement('i'); x.style.height=(20+Math.abs(Math.sin(i*.7)*28)+Math.random()*8)+'px'; wave.appendChild(x); } }
-    const master = audioCtx.createGain(); master.gain.value = .22;
-    const filter = audioCtx.createBiquadFilter(); filter.type='lowpass'; filter.frequency.value=p.filter;
-    filter.connect(master); master.connect(audioCtx.destination);
-    const now = audioCtx.currentTime;
-    if (p.type === 'noise') {
-      for (let beat=0;beat<8;beat++){
-        const t = now + beat*.5, n = audioCtx.sampleRate*.15;
-        const buf = audioCtx.createBuffer(1,n,audioCtx.sampleRate), d = buf.getChannelData(0);
-        for (let i=0;i<n;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/n,2);
-        const s = audioCtx.createBufferSource(); s.buffer = buf;
-        const g = audioCtx.createGain(); g.gain.setValueAtTime(beat%2===0?.5:.25,t);
-        const f = audioCtx.createBiquadFilter(); f.type = beat%2===0?'lowpass':'highpass'; f.frequency.value = beat%2===0?200:4000;
-        s.connect(f); f.connect(g); g.connect(master); s.start(t); audioNodes.push(s);
+    if (wave) Array.from(wave.children).forEach(bar => bar.classList.remove('played'));
+    const time = $('#scTime'); if (time) time.textContent = '0:00 / 0:08';
+  };
+
+  const stopAudio = () => {
+    audioPlaying = false;
+    audioCurrentSku = null;
+    if (audioTimer) { clearInterval(audioTimer); audioTimer = null; }
+    audioNodes.forEach(node => {
+      try { node.stop(); } catch(e) {}
+      try { node.disconnect(); } catch(e) {}
+    });
+    audioNodes = [];
+    resetAudioUI();
+  };
+
+  const trackSource = node => { audioNodes.push(node); return node; };
+
+  const makeAudioMaster = () => {
+    const master = audioCtx.createGain();
+    master.gain.value = 0.72;
+    const compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 16;
+    compressor.ratio.value = 3;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.18;
+    master.connect(compressor);
+    compressor.connect(audioCtx.destination);
+    return master;
+  };
+
+  const makeWave = partials => {
+    const real = new Float32Array(Math.max(8, partials.length + 1));
+    const imag = new Float32Array(real.length);
+    partials.forEach((value,index) => { real[index+1] = value; });
+    return audioCtx.createPeriodicWave(real,imag);
+  };
+
+  const addTone = (frequency,at,duration,level,master,options) => {
+    options = options || {};
+    const oscillator = audioCtx.createOscillator();
+    if(options.partials) oscillator.setPeriodicWave(makeWave(options.partials));
+    else oscillator.type = options.waveform || 'sine';
+    oscillator.frequency.setValueAtTime(frequency,at);
+    oscillator.detune.setValueAtTime(options.detune || 0,at);
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = options.filterType || 'lowpass';
+    filter.frequency.setValueAtTime(options.filter || 4200,at);
+    filter.Q.setValueAtTime(options.q || 0.7,at);
+    const envelope = audioCtx.createGain();
+    const attack = Math.max(0.004,Math.min(options.attack || 0.012,duration*0.35));
+    const release = options.release || 0.12;
+    envelope.gain.setValueAtTime(0.0001,at);
+    envelope.gain.linearRampToValueAtTime(level,at+attack);
+    if(options.hold){
+      envelope.gain.setValueAtTime(level,at+duration);
+      envelope.gain.exponentialRampToValueAtTime(0.0001,at+duration+release);
+    }else{
+      envelope.gain.exponentialRampToValueAtTime(0.0001,at+Math.max(duration,attack+0.025));
+    }
+    let output = filter;
+    if(options.distortion){
+      const shaper = audioCtx.createWaveShaper();
+      const curve = new Float32Array(2048), amount = options.distortion;
+      for(let i=0;i<curve.length;i++){
+        const x=(i*2)/(curve.length-1)-1;
+        curve[i]=Math.tanh(x*(1+amount*18))/Math.tanh(1+amount*18);
       }
-    } else {
-      p.notes.forEach((fr,ni) => {
-        const o = audioCtx.createOscillator(); o.type=p.type; o.frequency.value=fr;
-        const g = audioCtx.createGain(), st = now + ni*.12;
-        g.gain.setValueAtTime(0,st); g.gain.linearRampToValueAtTime(.3,st+.02); g.gain.exponentialRampToValueAtTime(.001,st+p.decay);
-        o.connect(g); g.connect(filter); o.start(st); o.stop(st+p.decay+.1); audioNodes.push(o);
+      shaper.curve=curve; shaper.oversample='2x';
+      filter.connect(shaper); output=shaper;
+    }
+    output.connect(envelope);
+    const pan = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+    if(pan){pan.pan.setValueAtTime(options.pan||0,at);envelope.connect(pan);pan.connect(master);}
+    else envelope.connect(master);
+    oscillator.connect(filter);
+    trackSource(oscillator);
+    oscillator.start(at);
+    oscillator.stop(at+duration+(options.hold?release:0.05));
+  };
+
+  const addNoise = (at,duration,level,master,options) => {
+    options=options||{};
+    const length=Math.max(1,Math.floor(audioCtx.sampleRate*duration));
+    const buffer=audioCtx.createBuffer(1,length,audioCtx.sampleRate);
+    const channel=buffer.getChannelData(0);
+    for(let i=0;i<length;i++) channel[i]=(Math.random()*2-1)*Math.pow(1-i/length,options.fade||1.8);
+    const source=audioCtx.createBufferSource(); source.buffer=buffer;
+    const filter=audioCtx.createBiquadFilter();
+    filter.type=options.filterType||'highpass'; filter.frequency.value=options.filter||1800;
+    const gain=audioCtx.createGain();
+    gain.gain.setValueAtTime(level,at); gain.gain.exponentialRampToValueAtTime(0.0001,at+duration);
+    source.connect(filter);filter.connect(gain);gain.connect(master);
+    trackSource(source);source.start(at);source.stop(at+duration+0.02);
+  };
+
+  const addKick = (at,master,volume) => {
+    const osc=audioCtx.createOscillator(),gain=audioCtx.createGain();
+    osc.type='sine';osc.frequency.setValueAtTime(130,at);osc.frequency.exponentialRampToValueAtTime(43,at+0.16);
+    gain.gain.setValueAtTime(volume||0.34,at);gain.gain.exponentialRampToValueAtTime(0.0001,at+0.22);
+    osc.connect(gain);gain.connect(master);trackSource(osc);osc.start(at);osc.stop(at+0.24);
+  };
+  const addSnare = (at,master,volume) => {
+    addNoise(at,0.19,volume||0.11,master,{filterType:'bandpass',filter:1900,fade:1.3});
+    addTone(185,at,0.11,0.07,master,{waveform:'triangle',filter:900,attack:0.004});
+  };
+  const addHat = (at,master,volume) => addNoise(at,0.055,volume||0.035,master,{filterType:'highpass',filter:7200,fade:2.4});
+
+  const addChord = (notes,at,master,options) => {
+    options=options||{};
+    const ordered=options.reverse?notes.slice().reverse():notes;
+    ordered.forEach((frequency,index)=>addTone(
+      frequency,at+index*(options.spacing||0.03),options.duration||0.7,options.level||0.07,master,{
+        waveform:options.waveform||'triangle',partials:options.partials,filter:options.filter||3400,
+        attack:options.attack||0.008,release:options.release||0.12,pan:(index-(ordered.length-1)/2)*0.07
+      }
+    ));
+  };
+
+  const playGuitarPreview = (mode,now,master) => {
+    if(mode==='acoustic-guitar'){
+      const chords=[[196,246.94,293.66,392],[146.83,220,293.66,369.99],[164.81,196,246.94,329.63],[130.81,196,261.63,329.63]];
+      chords.forEach((chord,bar)=>{
+        addChord(chord,now+bar*2,master,{reverse:bar%2===1,duration:1.1,level:0.065,filter:3200,spacing:0.035});
+        addChord(chord,now+bar*2+1,master,{duration:0.75,level:0.045,filter:3000});
       });
-      for (let s=0;s<12;s++){
-        const fr = p.notes[s%p.notes.length]*(s>=6?2:1);
-        const o = audioCtx.createOscillator(); o.type=p.type; o.frequency.value=fr;
-        const g = audioCtx.createGain(), st = now+2.5+s*.4;
-        g.gain.setValueAtTime(0,st); g.gain.linearRampToValueAtTime(.2,st+.02); g.gain.exponentialRampToValueAtTime(.001,st+.5);
-        o.connect(g); g.connect(filter); o.start(st); o.stop(st+.6); audioNodes.push(o);
+      return;
+    }
+    const riff=[164.81,196,220,246.94,293.66,246.94,220,196,164.81,196,220,293.66,329.63,293.66,246.94,220,
+      196,220,246.94,293.66,329.63,293.66,246.94,220,164.81,196,220,246.94,293.66,329.63,293.66];
+    riff.forEach((frequency,index)=>{
+      const modeOptions=mode==='pedal'
+        ?{waveform:'sawtooth',distortion:0.78,filter:2100,attack:0.004,release:0.1}
+        :mode==='amp'
+          ?{partials:[1,0.34,0.18,0.08,0.035],filter:2600,attack:0.006,release:0.18}
+          :{partials:[1,0.62,0.31,0.15,0.07],distortion:0.22,filter:2900,attack:0.004,release:0.12};
+      const at=now+index*0.25;
+      addTone(frequency,at,index%4===0?0.32:0.22,mode==='pedal'?0.105:0.09,master,{...modeOptions,pan:index%2?0.1:-0.1});
+      if(mode==='amp'&&index%4===1)addTone(frequency,at+0.15,0.18,0.035,master,{partials:[1,0.25,0.08],filter:2400,detune:4});
+    });
+  };
+
+  const playBassPreview = (now,master) => {
+    [82.41,82.41,110,123.47,73.42,73.42,98,110,65.41,65.41,87.31,98,73.42,73.42,98,110].forEach((frequency,index)=>{
+      const at=now+index*0.5;
+      addTone(frequency,at,0.36,0.22,master,{partials:[1,0.16,0.035],filter:720,attack:0.008});
+      if(index%4===0)addTone(frequency/2,at,0.28,0.09,master,{waveform:'sine',filter:180});
+    });
+  };
+
+  const playKeyboardPreview = (now,master) => {
+    const chords=[[261.63,329.63,392,493.88],[220,261.63,329.63,392],[174.61,220,261.63,329.63],[196,246.94,293.66,392]];
+    const pattern=[0,2,1,3,2,1,0,1,2,3,1,2,0,2,1,3];
+    for(let i=0;i<16;i++){
+      const chord=chords[Math.floor(i/4)],at=now+i*0.5;
+      addTone(chord[pattern[i]],at,0.42,0.12,master,{partials:[1,0.24,0.08,0.025],filter:4200,attack:0.006,release:0.22});
+      if(i%4===0)chord.forEach((frequency,j)=>addTone(frequency,at,1.45,0.035,master,{waveform:'sine',filter:3500,attack:0.035,hold:true,release:0.28,pan:(j-1.5)*0.1}));
+    }
+  };
+
+  const playDrumPreview = (now,master) => {
+    for(let beat=0;beat<16;beat++){
+      const at=now+beat*0.5;
+      if(beat%4===0||beat%4===2)addKick(at,master,beat%4===0?0.38:0.25);
+      if(beat%4===1||beat%4===3)addSnare(at,master,0.12);
+      addHat(at,master,beat%2===0?0.035:0.025);
+    }
+  };
+
+  const playStringPreview = (now,master) => {
+    [196,293.66,349.23,392,440,392,349.23,293.66].forEach((frequency,index)=>addTone(
+      frequency,now+index,0.82,0.085,master,{
+        waveform:'sawtooth',filter:3400,attack:0.22,hold:true,release:0.32,
+        detune:index%2===0?4:-4,pan:index%2===0?-0.12:0.12
+      }
+    ));
+  };
+
+  const playMicrophonePreview = (now,master) => {
+    // Voce sintetica non verbale: formanti vocali, senza campioni o parole registrate.
+    [[220,0],[246.94,1.65],[293.66,3.3],[261.63,4.95],[220,6.6]].forEach(([frequency,offset])=>{
+      addTone(frequency,now+offset,1,0.07,master,{waveform:'sawtooth',filterType:'bandpass',filter:720,q:2.2,attack:0.16,hold:true,release:0.22});
+      addTone(frequency*2.7,now+offset,0.8,0.025,master,{waveform:'sawtooth',filterType:'bandpass',filter:1850,q:2.5,attack:0.14,hold:true,release:0.2});
+    });
+  };
+
+  const playSongPreview = (mode,now,master) => {
+    // Motivo breve composto per SoundMarket: non è un estratto di un album esistente.
+    const chords=[[130.81,164.81,196,293.66],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
+    chords.forEach((chord,bar)=>{
+      chord.forEach((frequency,index)=>addTone(frequency,now+bar*2,1.75,mode==='vinyl'?0.032:0.039,master,{
+        waveform:mode==='vinyl'?'triangle':'sine',filter:mode==='vinyl'?2300:5200,
+        attack:0.08,hold:true,release:0.22,detune:mode==='vinyl'?(index%2?-3:3):0,pan:(index-1.5)*0.12
+      }));
+      addTone(chord[0]/2,now+bar*2,1.4,0.075,master,{waveform:'sine',filter:260,attack:0.02,hold:true,release:0.18});
+      for(let step=0;step<4;step++)addTone(chord[(step+bar)%4]*2,now+bar*2+step*0.25,0.3,mode==='vinyl'?0.045:0.052,master,{
+        partials:mode==='vinyl'?[1,0.16,0.035]:[1,0.1,0.02],filter:mode==='vinyl'?2700:5600,attack:0.008,pan:step%2===0?-0.16:0.16
+      });
+    });
+    const melody=[[0,659.25,0.38],[0.75,587.33,0.28],[1.5,523.25,0.4],[2.25,493.88,0.48],[3,440,0.48],
+      [4,523.25,0.36],[4.75,587.33,0.28],[5.5,659.25,0.42],[6.5,587.33,0.36],[7.25,523.25,0.44],
+      [8,392,0.48],[9,440,0.34],[9.75,493.88,0.34],[10.5,587.33,0.5],[11.5,523.25,0.34],
+      [12,440,0.42],[13,493.88,0.48],[14,523.25,0.38],[15,587.33,0.65]];
+    melody.forEach(([beat,frequency,duration],index)=>addTone(frequency,now+beat*0.5,duration,mode==='vinyl'?0.105:0.12,master,{
+      partials:mode==='vinyl'?[1,0.22,0.08,0.025]:[1,0.12,0.035,0.012],
+      filter:mode==='vinyl'?3000:6200,attack:0.009,release:0.14,detune:mode==='vinyl'?(index%2===0?2:-2):0
+    }));
+    for(let bar=0;bar<4;bar++){
+      addKick(now+bar*2,master,mode==='vinyl'?0.12:0.14);
+      addSnare(now+bar*2+1,master,0.035);
+      for(let half=0;half<4;half++)addHat(now+bar*2+half*0.5,master,mode==='vinyl'?0.009:0.012);
+    }
+    if(mode==='vinyl')for(let tick=0;tick<14;tick++)addNoise(now+0.18+tick*0.57,0.018,0.0018,master,{filterType:'highpass',filter:6400,fade:1.2});
+  };
+
+  const updateAudioProgress = () => {
+    if(!audioPlaying||!audioCtx)return;
+    const elapsed=Math.max(0,audioCtx.currentTime-audioStartedAt);
+    const ratio=Math.min(1,elapsed/AUDIO_DURATION),wave=$('#scWave');
+    if(wave){
+      const played=Math.floor(ratio*wave.children.length);
+      Array.from(wave.children).forEach((bar,index)=>bar.classList.toggle('played',index<played));
+    }
+    const time=$('#scTime');
+    if(time)time.textContent='0:0'+Math.min(AUDIO_DURATION,Math.floor(elapsed))+' / 0:08';
+    if(elapsed>=AUDIO_DURATION)stopAudio();
+  };
+
+  const playAudio = async (sku) => {
+    const item=findItem(sku);
+    if(!item)return;
+    if(audioPlaying&&audioCurrentSku===sku){stopAudio();return;}
+    if(audioPlaying)stopAudio();
+    audioPlaying=true;audioCurrentSku=sku;
+    try{
+      if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+      if(audioCtx.state==='suspended')await audioCtx.resume();
+    }catch(error){
+      audioPlaying=false;audioCurrentSku=null;
+      SMU.toast('Audio non supportato o non attivabile in questo browser.',{type:'warning'});
+      return;
+    }
+    if(!audioPlaying||audioCurrentSku!==sku)return;
+    const mode=SMData.audioProfile(item.category).mode||'keyboard';
+    const button=$('#scPlayBtn');if(button)button.innerHTML=I.get('pause',18);
+    const wave=$('#scWave');
+    if(wave){
+      wave.innerHTML='';
+      for(let i=0;i<48;i++){
+        const bar=document.createElement('i');
+        bar.style.height=(15+Math.abs(Math.sin(i*0.62)*29)+Math.abs(Math.cos(i*0.19)*8))+'px';
+        wave.appendChild(bar);
       }
     }
-    let el = 0;
-    audioTimer = setInterval(() => {
-      el += .1;
-      const bars = wave ? wave.children.length : 48, played = Math.floor(el/8*bars);
-      if (wave) Array.from(wave.children).forEach((x,i) => x.classList.toggle('played', i<played));
-      const t = $('#scTime'); if (t) t.textContent = '0:0' + Math.min(8,Math.floor(el)) + ' / 0:08';
-      if (el >= 8) stopAudio();
-    }, 100);
+    const master=makeAudioMaster(),now=audioCtx.currentTime+0.045;
+    audioStartedAt=now;
+    switch(mode){
+      case 'electric-guitar':case 'amp':case 'pedal':case 'acoustic-guitar':playGuitarPreview(mode,now,master);break;
+      case 'bass':playBassPreview(now,master);break;
+      case 'keyboard':playKeyboardPreview(now,master);break;
+      case 'drums':playDrumPreview(now,master);break;
+      case 'strings':playStringPreview(now,master);break;
+      case 'microphone':playMicrophonePreview(now,master);break;
+      case 'vinyl-song':case 'cd-song':playSongPreview(mode==='vinyl-song'?'vinyl':'cd',now,master);break;
+      default:playKeyboardPreview(now,master);break;
+    }
+    if(audioTimer)clearInterval(audioTimer);
+    audioTimer=setInterval(updateAudioProgress,70);
   };
+
 
   /* ---------- grafico ---------- */
   let chart = null;
