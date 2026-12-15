@@ -42,8 +42,26 @@
   var syncTimer = null, retryTimer = null, pollTimer = null;
   var ui = {};
 
-  function load(k, fb) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? fb : v; } catch (e) { return fb; } }
-  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function load(k, fb) {
+    // Per gli annunci usa l'API di storage dell'app: gestisce anche il fallback
+    // in memoria quando localStorage è pieno o non disponibile.
+    if (k === 'sm.userItems' && typeof SMU !== 'undefined' && SMU.store) {
+      return SMU.store.get(k, fb);
+    }
+    try {
+      var v = JSON.parse(localStorage.getItem(k));
+      return v == null ? fb : v;
+    } catch (e) {
+      return fb;
+    }
+  }
+  function save(k, v) {
+    if (k === 'sm.userItems' && typeof SMU !== 'undefined' && SMU.store) {
+      SMU.store.set(k, v);
+      return;
+    }
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
+  }
   function now() { return Date.now(); }
   function withTimeout(p, ms) {
     return new Promise(function (res, rej) {
@@ -57,7 +75,7 @@
     renderLog();
   }
   function toast(msg, type) {
-    if (window.SMU && SMU.toast) { SMU.toast(msg, { type: type || 'info' }); return; }
+    if (typeof SMU !== 'undefined' && SMU.toast) { SMU.toast(msg, { type: type || 'info' }); return; }
     var d = document.createElement('div');
     d.className = 'smc-toast smc-toast-' + (type || 'info');
     d.textContent = msg;
@@ -139,7 +157,7 @@
     return resolveImage(row).then(function (url) {
       if (url) return [url];
       var cat = row.categoria || 'Vinili';
-      return [window.SMData && SMData.art ? SMData.art(cat, row.titolo || 'Articolo') : ''];
+      return [typeof SMData !== 'undefined' && SMData.art ? SMData.art(cat, row.titolo || 'Articolo') : ''];
     });
   }
   function imageDataUrlToBlob(dataUrl) {
@@ -254,7 +272,7 @@
   /* ── UTENTI CLOUD ───────────────────────────────────────── */
   function me() { 
     try { 
-      if (!window.SMAuth) return null;
+      if (typeof SMAuth === 'undefined') return null;
       var u = SMAuth.current ? SMAuth.current() : null;
       if (!u) return null;
       // Accetta sia oggetti che stringhe
@@ -380,7 +398,7 @@
       var localBySku = {};
       localItems.forEach(function (item) { localBySku[item.sku] = item; });
       var seedSkus = {};
-      (window.SMData ? SMData.ITEMS : []).forEach(function (item) { seedSkus[item.sku] = true; });
+      (typeof SMData !== 'undefined' ? SMData.ITEMS : []).forEach(function (item) { seedSkus[item.sku] = true; });
       var sellers = {};
       return client.from('utenti').select('id,nome,email').then(function (u) {
         if (u.error) throw u.error;
@@ -410,7 +428,7 @@
               specs: { Brand: row.brand || '—', Grading: row.grading || '—', Anno: row.anno ? String(row.anno) : '—' },
               condition: { estetica: 90, meccanica: 95, elettronica: 98, difetti: 'Nessun difetto dichiarato oltre a quanto descritto' },
               images: images,
-              audioProfile: window.SMData ? SMData.audioProfile(row.categoria || 'Vinili') : null,
+              audioProfile: typeof SMData !== 'undefined' ? SMData.audioProfile(row.categoria || 'Vinili') : null,
               createdAt: row.created_at ? Date.parse(row.created_at) : now(),
               verified: false,
               seed: false,
@@ -441,7 +459,7 @@
     });
   }
 
-function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
+function rerender() { try { if (typeof SMApp !== 'undefined' && SMApp.renderAll) SMApp.renderAll(); } catch (e) {} }
   /* ── PULL: ordini → notifica al venditore ───────────────── */
   function pullOrders() {
     var u = me(); if (!u) return Promise.resolve(0);
@@ -588,7 +606,7 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
 
       return chain.then(function () {
         try {
-          localStorage.setItem('sm.userItems', JSON.stringify(list));
+          save('sm.userItems', list);
         } catch (e) {
           log('Impossibile aggiornare la cache locale delle inserzioni: ' + e.message, 'warn');
         }
@@ -698,7 +716,7 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
     });
   }
   function hookStore() {
-    if (!window.SMU || !SMU.store || SMU.store.__cloudHooked) return;
+    if (typeof SMU === 'undefined' || !SMU.store || SMU.store.__cloudHooked) return;
     var origSet = SMU.store.set.bind(SMU.store);
     var origGet = SMU.store.get.bind(SMU.store);
     SMU.store.set = function (k, v) {
