@@ -316,17 +316,17 @@ const SMData = (() => {
 
   /* ---------- audio Web Audio API ---------- */
   const AUDIO = {
-    'Chitarre Elettriche':{ type:'sawtooth', notes:[82.41,110,164.81,196,246.94,329.63], decay:1.8, filter:2200, label:'Accordo Mi maggiore (E)' },
-    'Chitarre Acustiche':{ type:'triangle', notes:[110,164.81,220,277.18,329.63,440], decay:2.2, filter:3000, label:'Accordo La maggiore (A)' },
-    'Bassi':{ type:'sine', notes:[41.20,55,61.74,82.41], decay:2.6, filter:800, label:'Groove in Mi basso' },
-    'Tastiere':{ type:'sine', notes:[261.63,329.63,392,523.25], decay:2.4, filter:4000, label:'Accordo Do maggiore (C)' },
-    'Batterie':{ type:'noise', notes:[60,80,120,200], decay:0.4, filter:6000, label:'Pattern ritmico 4/4' },
-    'Vinili':{ type:'triangle', notes:[220,277.18,329.63,440], decay:2.0, filter:2600, label:'Estratto rimasterizzato' },
-    'CD':{ type:'sine', notes:[293.66,369.99,440,587.33], decay:2.0, filter:3400, label:'Estratto digitale' },
-    'Pedali Effetto':{ type:'square', notes:[164.81,246.94,329.63,493.88], decay:1.6, filter:1800, label:'Dimostrazione overdrive' },
-    'Amplificatori':{ type:'sawtooth', notes:[82.41,123.47,164.81,246.94], decay:2.0, filter:2000, label:'Clean channel demo' },
-    'Microfoni':{ type:'sine', notes:[440,554.37,659.25], decay:1.4, filter:5000, label:'Test risposta in frequenza' },
-    'Archi':{ type:'sawtooth', notes:[196,293.66,440,659.25], decay:3.0, filter:3200, label:'Accordo Sol maggiore (G)' }
+    'Chitarre Elettriche':{ mode:'electric-guitar', label:'Riff elettrico · timbro crunch' },
+    'Chitarre Acustiche':{ mode:'acoustic-guitar', label:'Arpeggio di chitarra acustica' },
+    'Bassi':{ mode:'bass', label:'Groove di basso elettrico' },
+    'Tastiere':{ mode:'keyboard', label:'Piano elettrico e arpeggio' },
+    'Batterie':{ mode:'drums', label:'Pattern batteria · cassa, rullante e charleston' },
+    'Vinili':{ mode:'vinyl-song', label:'Composizione originale · resa analogica' },
+    'CD':{ mode:'cd-song', label:'Composizione originale · resa digitale' },
+    'Pedali Effetto':{ mode:'pedal', label:'Chitarra con effetto overdrive' },
+    'Amplificatori':{ mode:'amp', label:'Chitarra clean · simulazione amplificatore' },
+    'Microfoni':{ mode:'microphone', label:'Voce sintetica · test timbrico' },
+    'Archi':{ mode:'strings', label:'Archi · frase melodica sostenuta' }
   };
   const audioProfile = (c) => AUDIO[c] || AUDIO['Vinili'];
   ITEMS.forEach(i => { i.audioProfile = audioProfile(i.category); });
