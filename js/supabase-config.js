@@ -467,7 +467,7 @@ function rerender() { try { if (typeof SMApp !== 'undefined' && SMApp.renderAll)
       if (r.error) throw r.error;
       var notified = load(LS_NOTIFIED, []); var hits = 0;
       var mine = {};
-      (window.SMData ? SMData.ITEMS : []).concat(load('sm.userItems', [])).forEach(function (i) {
+      (typeof SMData !== 'undefined' ? SMData.ITEMS : []).concat(load('sm.userItems', [])).forEach(function (i) {
         var sn = typeof i.seller === 'object' ? i.seller.name : i.seller;
         if (sn === u.name || (i.sellerEmail && i.sellerEmail === u.email)) mine[i.sku] = i;
       });
