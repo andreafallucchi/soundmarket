@@ -476,16 +476,14 @@ const saveItems = (l) => {
         const value = p.parentElement.querySelector('[data-pick-value="' + key + '"]');
         if (value) value.textContent = v + '/5 · ' + ratingLabels[v];
       };
-      p.addEventListener('pointerover', e => {
-        if (e.pointerType === 'touch') return;
-        const b = e.target.closest('button[data-val]');
-        if (b) paint(Number(b.dataset.val));
-      });
-      p.addEventListener('pointerleave', () => paint(selectedValue()));
+      // Non ridisegnare le stelle durante pointerover: sostituire l'SVG sotto il puntatore
+      // può interrompere il click, soprattutto su touchpad e dispositivi mobili.
       p.addEventListener('click', e => {
-        const b = e.target.closest('button[data-val]');
-        if (!b) return;
+        const target = e.target instanceof Element ? e.target : null;
+        const b = target && target.closest('button[data-val]');
+        if (!b || !p.contains(b)) return;
         e.preventDefault();
+        e.stopPropagation();
         const v = Number(b.dataset.val);
         if (key === 'rating') draft.rating = v; else draft.sub[key] = v;
         paint(v);
@@ -682,8 +680,18 @@ const saveItems = (l) => {
     return '<div class="view"><div class="sec-head"><h2 class="sec-title">Messaggistica e negoziazione</h2><span class="sec-count">Le conversazioni sono registrate e costituiscono prova in caso di contestazione.</span></div>' +
       '<div class="chat-wrap' + (state.route.param?' in-thread':'') + '"><aside class="chat-list"><div class="chat-list-head">Conversazioni (' + list.length + ')</div>' + th + '</aside>' +
       '<section class="chat-main"><div class="chat-head"><button class="icon-btn chat-back" data-action="chat-back">' + I.get('arrowLeft',18) + '</button><img src="' + esc(act.img) + '" alt="" data-action="item" data-sku="' + esc(act.sku) + '" referrerpolicy="no-referrer" onerror="this.style.opacity=.3"><div style="min-width:0"><div class="ch-t" data-action="item" data-sku="' + esc(act.sku) + '">' + esc(act.title) + '</div><div class="ch-s">@' + esc(act.seller) + ' · trattativa tutelata</div></div><button class="btn btn-outline btn-sm" style="margin-left:auto" data-action="offer" data-sku="' + esc(act.sku) + '">' + I.get('euro',14) + 'Offerta</button></div>' +
-      '<div class="msgs" id="msgsBox">' + msgs + '</div><div class="quick-row">' + quick('È ancora disponibile?') + quick('Puoi fare uno sconto?') + quick('Mi invii altre foto?') + quick('Tempi di spedizione?') + quick('Com\u2019è il setup?') + '</div>' +
-      '<div class="chat-input"><input id="msgInput" type="text" placeholder="Scrivi un messaggio…" autocomplete="off"><button class="chat-send" data-action="send" data-id="' + esc(act.id) + '">' + I.get('send',17) + '</button></div></section></div></div>';
+      '<div class="msgs" id="msgsBox">' + msgs + '</div><div class="quick-row" aria-label="Domande rapide">' +
+        quick('È ancora disponibile?') +
+        quick('Quali sono le condizioni e gli eventuali difetti?') +
+        quick('Mi invii altre foto?') +
+        quick('Mi indichi le specifiche principali?') +
+        quick('Quali accessori sono inclusi?') +
+        quick('Come funzionano spedizione e consegna?') +
+        quick('Posso provarlo o ritirarlo a mano?') +
+        quick('Come funziona il pagamento?') +
+        quick('Il prezzo è trattabile?') +
+      '</div>' +
+      '<div class="chat-input"><input id="msgInput" type="text" placeholder="Scrivi un messaggio o scegli una domanda rapida…" autocomplete="off" maxlength="1000"><button class="chat-send" data-action="send" data-id="' + esc(act.id) + '" aria-label="Invia messaggio">' + I.get('send',17) + '</button></div></section></div></div>';
   };
 
   /* ---------- preferiti / carrello ---------- */
@@ -1110,7 +1118,11 @@ const saveItems = (l) => {
     if (isMine(it)) { SMU.toast('Questo è un tuo annuncio.',{type:'info'}); return; }
     closeDrawer();
     const t = SMChat.ensureThread(it);
-    if (!t.msgs.length) { SMChat.push(t.id,{f:'me',t:'Buongiorno. Sono interessato a «'+it.title+'». È ancora disponibile?',d:SMU.fmtTime(Date.now()),ts:Date.now()}); navigate('chat',t.id); SMChat.sendUser(t.id,'È ancora disponibile?'); return; }
+    if (!t.msgs.length) {
+      SMChat.sendUser(t.id, 'Buongiorno, sono interessato a «' + it.title + '». È ancora disponibile?');
+      navigate('chat', t.id);
+      return;
+    }
     navigate('chat',t.id);
   };
   const sendMessage = (id) => { const i=$('#msgInput'); if(!i)return; const t=i.value.trim(); if(!t)return; i.value=''; SMChat.sendUser(id,t); };
@@ -1380,7 +1392,21 @@ const saveItems = (l) => {
       if ((e.key==='Enter'||e.key===' ') && e.target.dataset && e.target.dataset.action==='item' && e.target.classList.contains('card')) { e.preventDefault(); stopAudio(); state.galleryIdx=0; navigate('articolo',e.target.dataset.sku); }
     });
     document.addEventListener('load', (e) => { const im=e.target; if(im.tagName==='IMG'){const w=im.closest('.card-img'); if(w)w.classList.add('loaded');} }, true);
-    document.addEventListener('sm:chat', () => { renderHeader(); if(state.route.name==='chat')renderMain(); });
+    document.addEventListener('sm:chat', () => {
+      renderHeader();
+      if (state.route.name !== 'chat') return;
+      const currentInput = $('#msgInput');
+      const restoreFocus = !!currentInput && document.activeElement === currentInput;
+      const draftText = currentInput ? currentInput.value : '';
+      renderMain();
+      const nextInput = $('#msgInput');
+      if (nextInput) {
+        nextInput.value = draftText;
+        if (restoreFocus) nextInput.focus({ preventScroll: true });
+      }
+      const box = $('#msgsBox');
+      if (box) box.scrollTop = box.scrollHeight;
+    });
     document.addEventListener('sm:typing', (e) => {
       state.typingThread = e.detail.on ? e.detail.threadId : null;
       if (state.route.name==='chat') { const b=$('#msgsBox'), o=$('#typingDots'); if(o)o.remove(); if(e.detail.on&&isViewingThread(e.detail.threadId)&&b){const d=document.createElement('div');d.className='typing';d.id='typingDots';d.innerHTML='<i></i><i></i><i></i>';b.appendChild(d);b.scrollTop=b.scrollHeight;} }
