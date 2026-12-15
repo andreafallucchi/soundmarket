@@ -1,7 +1,7 @@
-/* SoundMarket PWA - cache v4 */
+/* SoundMarket PWA - cache v5 */
 'use strict';
 
-const CACHE_NAME = 'soundmarket-shell-v4';
+const CACHE_NAME = 'soundmarket-shell-v5';
 
 const SHELL = [
   './',
