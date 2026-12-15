@@ -281,13 +281,16 @@ main.shell{padding-top:var(--sp-6);padding-bottom:64px;min-height:70vh}
 .rev-reply{margin-top:12px;padding:12px 14px;background:var(--petrol-50);border-left:3px solid var(--petrol-700);border-radius:var(--r-sm)}
 .rev-reply .rr-h{font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--petrol-800);margin-bottom:5px;display:flex;align-items:center;gap:6px}
 .rev-reply p{font-size:.84rem;color:#334155;line-height:1.6}
-.star-picker{display:inline-flex;gap:4px}
-.star-picker button{width:38px;height:38px;border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;color:var(--border-strong);transition:.12s;background:var(--surface)}
-.star-picker button:hover{transform:scale(1.1);background:var(--brass-100)}
-.star-picker button.on{color:var(--brass-500);background:var(--brass-100)}
-.star-picker.sm button{width:30px;height:30px}
-.rev-rate-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
-.rev-rate-row .rl{font-size:.85rem;font-weight:500}
+.star-control{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0}
+.star-picker{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto}
+.star-picker button{width:48px;height:48px;min-width:48px;min-height:48px;padding:0;border:1px solid var(--border);border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;color:var(--border-strong);transition:background .12s,border-color .12s,transform .12s;background:var(--surface);cursor:pointer;touch-action:manipulation}
+.star-picker button:hover{transform:translateY(-1px);background:var(--brass-100);border-color:var(--brass-400)}
+.star-picker button.on{color:var(--brass-500);background:var(--brass-100);border-color:var(--brass-400)}
+.star-picker button:focus-visible{outline:3px solid var(--petrol-600);outline-offset:2px}
+.star-picker.sm button{width:44px;height:44px;min-width:44px;min-height:44px}
+.star-value{font-size:.73rem;font-weight:650;color:var(--slate);white-space:nowrap}
+.rev-rate-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.rev-rate-row .rl{font-size:.85rem;font-weight:600;flex:1 1 220px}
 .rev-empty{text-align:center;padding:26px;color:var(--slate);background:var(--surface);border:1px dashed var(--border-strong);border-radius:var(--r-md)}
 
 /* ---------- tracking spedizione ---------- */
