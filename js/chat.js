@@ -12,6 +12,26 @@ const SMChat = (() => {
 
   const key = (uid) => 'sm.threads.' + uid;
   const timers = new Map();
+  const replyQueues = new Map();
+  const typingCounts = new Map();
+
+  const setTyping = (threadId, active) => {
+    const count = Math.max(0, (typingCounts.get(threadId) || 0) + (active ? 1 : -1));
+    if (count) typingCounts.set(threadId, count);
+    else typingCounts.delete(threadId);
+    document.dispatchEvent(new CustomEvent('sm:typing', {
+      detail: { threadId: threadId, on: count > 0 }
+    }));
+  };
+
+  // SMApp è una const globale lessicale, non una proprietà di window.
+  const appFindItem = (sku) =>
+    typeof SMApp !== 'undefined' && typeof SMApp.findItem === 'function'
+      ? SMApp.findItem(sku) : null;
+
+  const appIsViewingThread = (threadId) =>
+    typeof SMApp !== 'undefined' && typeof SMApp.isViewingThread === 'function'
+      ? SMApp.isViewingThread(threadId) : false;
 
   const threads = () => {
     const u = SMAuth.current();
@@ -32,6 +52,7 @@ const SMChat = (() => {
     const list = threads();
     const t = list.find(x => x.id === threadId);
     if (!t) return null;
+    if (!Array.isArray(t.msgs)) t.msgs = [];
     t.msgs.push(msg);
     t.updatedAt = now();
     save(list);
@@ -53,7 +74,7 @@ const SMChat = (() => {
       title: item.title,
       seller: typeof item.seller === 'object' ? item.seller.name : item.seller,
       sellerGender: typeof item.seller === 'object' ? item.seller.gender : 'm',
-      img: item.images[0],
+      img: (Array.isArray(item.images) && item.images[0]) || '',
       category: item.category,
       msgs: [],
       unread: 0,
@@ -77,7 +98,7 @@ const SMChat = (() => {
       title: item.title,
       seller: item.seller.name,
       sellerGender: item.seller.gender,
-      img: item.images[0],
+      img: (Array.isArray(item.images) && item.images[0]) || '',
       category: item.category,
       unread: 1,
       createdAt: base,
@@ -99,88 +120,73 @@ const SMChat = (() => {
     .replace(/[òóôö]/g, 'o').replace(/[ùúûü]/g, 'u').replace(/['’]/g, ' ');
 
   const extractAmount = (text) => {
-    const m = norm(text).match(/(\d[\d.,]*)\s*(euro|eur|€)?/);
+    const t = norm(text);
+    const m = t.match(/(?:€\s*)?(\d[\d.,]*)\s*(?:euro|eur|€)/) ||
+      t.match(/\b(?:offro|offerta|propongo|a)\s+(\d[\d.,]*)\b/);
     if (!m) return NaN;
     const n = SMU.parseAmount(m[1]);
     return (n >= 5 && n <= 100000) ? n : NaN;
   };
 
   const INTENTS = [
-    { id: 'photos', p: 10, test: t => /(foto|immagin|scatt|vedere meglio|dettagli visivi|gallery|galleria|mandami|inviami)/.test(t) },
-    { id: 'discount', p: 9, test: t => /(scont|trattab|prezzo (finale|minimo|ultimo)|accett|offerta|ribass|limare|venire incontro|ultimo prezzo|quanto puoi scendere)/.test(t) },
-    { id: 'shipping', p: 8, test: t => /(spediz|corriere|consegn|tracking|imball|pacco|ritiro a mano|quando arriva|giorni|brt|dhl|poste)/.test(t) },
-    { id: 'condition', p: 8, test: t => /(condizion|difett|graffi|usura|stato|grading|funziona|problemi|tasti|corde|setup|action|intonazion)/.test(t) },
+    { id: 'photos', p: 13, test: t => /(foto|immagin|scatt|vedere meglio|dettagli visivi|gallery|galleria|mandami|inviami|altre immagini)/.test(t) },
+    { id: 'discount', p: 12, test: t => /(scont|trattab|prezzo.*trattabil|accett.*prezzo|offert|ribass|limare|venire incontro|ultimo prezzo|quanto puoi scendere|fare uno sconto)/.test(t) },
+    { id: 'price', p: 11, test: t => /(quanto costa|costa quanto|quanto viene|prezzo|costo|valore|quanto lo vendi)/.test(t) },
+    { id: 'condition', p: 10, test: t => /(condizion|difett|graffi|segni|usur|stato|grading|funzion|problemi|tasti|corde|setup|action|intonazion)/.test(t) },
+    { id: 'specs', p: 9, test: t => /(specific|scheda tecnica|caratteristic|legno|pickup|scala|tasti|anno|serie|modello|made in|peso|potenza|valvole|materiale|dimension)/.test(t) },
+    { id: 'shipping', p: 8, test: t => /(sped|corrier|consegn|tracking|imball|pacco|ritir|arriva|tempi|giorni|brt|dhl|poste|costi di sped)/.test(t) },
     { id: 'payment', p: 8, test: t => /(pagament|pagare|carta|paypal|bonifico|escrow|protezione|rimborso|garanzia|rate|klarna)/.test(t) },
     { id: 'audio', p: 8, test: t => /(suono|audio|prova|demo|ascoltare|sample|registrazione|timbro|video|sentire)/.test(t) },
-    { id: 'specs', p: 7, test: t => /(specific|scheda tecnica|legno|pickup|scala|tasti|anno|serie|modello|made in|peso|potenza|valvole)/.test(t) },
+    { id: 'accessories', p: 8, test: t => /(custodia|case|astuccio|accessori|inclus|compres|alimentatore|pedale|tracolla|borsa|manuale)/.test(t) },
+    { id: 'returns', p: 8, test: t => /(reso|restitu|recesso|annull|rimbor|contestazion)/.test(t) },
+    { id: 'testing', p: 7, test: t => /(provare|provarlo|prova dal vivo|venirlo a vedere|vederlo|testarlo|ritiro a mano|ritirarlo io)/.test(t) },
     { id: 'availability', p: 7, test: t => /(disponibil|ancora|venduto|riservato|libero|in vendita|ce l hai)/.test(t) },
-    { id: 'location', p: 7, test: t => /(dove|citta|zona|ritiro|provenienza|spedisci da|vieni a|consegna a mano)/.test(t) },
-    { id: 'bundle', p: 7, test: t => /(bundle|pacchetto|insieme|altri articoli|sconto se prendo|piu cose|due articoli)/.test(t) },
-    { id: 'accessories', p: 6, test: t => /(custodia|case|astuccio|accessori|incluso|compreso|alimentatore|pedale|corde|tracolla|borsa)/.test(t) },
+    { id: 'location', p: 7, test: t => /(dove|citta|zona|provenienza|spedisci da|vieni a|consegna a mano|distanza)/.test(t) },
+    { id: 'bundle', p: 6, test: t => /(bundle|pacchetto|insieme|altri articoli|sconto se prendo|piu cose|due articoli|acquisto multiplo)/.test(t) },
     { id: 'greeting', p: 3, test: t => /^(ciao|salve|buongiorno|buonasera|ehi|hello|hi)\b/.test(t) },
     { id: 'thanks', p: 3, test: t => /(grazie|perfetto|ottimo|gentilissimo|ti ringrazio|alla prossima)/.test(t) }
   ];
 
   const REPLIES = {
     greeting: [
-      'Ciao! Sì, lo strumento è ancora disponibile. Dimmi pure cosa vuoi sapere, sono qui.',
-      'Buongiorno! Confermo che è in vendita. Se hai domande su condizioni o setup chiedi tranquillamente.',
-      'Ciao, grazie per il messaggio. L\u2019annuncio è attivo, sono a disposizione per qualsiasi dettaglio.'
+      'Ciao! Per aiutarti al meglio puoi chiedermi disponibilità, condizioni, dettagli tecnici, foto, spedizione o prezzo. Sono qui.',
+      'Buongiorno! Dimmi pure cosa vuoi verificare. Puoi anche scegliere una delle domande rapide sotto la conversazione.'
     ],
     thanks: [
-      'Figurati! Se decidi di procedere puoi acquistare direttamente dalla scheda, la Protezione Acquisti copre tutto.',
-      'Grazie a te. Resto a disposizione, se cambi idea o vuoi altre info scrivimi pure.',
-      'Di nulla! Buona musica, e se serve altro sono qui.'
+      'Figurati! Se ti serve un altro dettaglio, scegli una domanda rapida o scrivimi cosa vuoi approfondire.',
+      'Grazie a te. Resto a disposizione per condizioni, specifiche, foto, spedizione e trattativa.'
     ],
     availability: [
-      'Sì, confermo: è ancora disponibile e non ho trattative aperte al momento.',
-      'Disponibile, nessuna offerta vincolante in corso. Puoi procedere quando vuoi.',
-      'Ce l\u2019ho ancora, nessun altro acquirente ha confermato. Se ti interessa direi di non aspettare troppo però.'
+      'Lo stato aggiornato dell’articolo è indicato nella sua scheda. Controlla l’etichetta di disponibilità; se non è chiara, chiedimi pure un altro dettaglio.',
+      'Per evitare conferme errate, fai riferimento allo stato mostrato nella scheda dell’annuncio. Posso aiutarti anche con condizioni, foto o spedizione.'
     ],
     condition: [
-      'Le condizioni sono quelle dichiarate in scheda: setup recente, elettronica originale verificata, nessun difetto funzionale. L\u2019usura estetica è documentata nelle foto.',
-      'L\u2019ho fatto settare da un liutaio prima di metterlo in vendita: action bassa, intonazione perfetta su tutta la tastiera, nessun fruscio sui potenziometri.',
-      'Ti confermo che suona perfettamente. I micro-segni che vedi sono solo estetici, nulla che influisca sulla suonabilità. Posso mandarti un video se vuoi sentirlo.'
+      'Ti riporto le condizioni dichiarate nell’annuncio. Se vuoi, posso indicarti anche il grading e gli eventuali difetti specificati nella descrizione.'
     ],
     shipping: [
-      'Spedisco con BRT o DHL entro 24 ore dal pagamento, imballo professionale con doppio cartone e angolari. Tracking ti arriva in chat appena parte.',
-      'Imballo da musicista: custodia rigida dentro scatola rinforzata, manico immobilizzato, corde allentate di un tono. Assicurazione inclusa fino a 3000 euro.',
-      'Consegna in 2-3 giorni lavorativi con corriere assicurato. Se preferisci il ritiro a mano sono disponibile, così risparmi la spedizione e lo provi di persona.'
+      'Per non indicarti tempi o costi non verificati, consulta le opzioni mostrate nel riepilogo di spedizione durante il checkout. In questa versione del progetto il flusso è dimostrativo.',
+      'Le modalità di consegna dipendono dalle opzioni disponibili per l’articolo e sono mostrate nel checkout. Puoi anche chiedere se è possibile il ritiro a mano.'
     ],
     payment: [
-      'Il pagamento passa dalla piattaforma con escrow: i tuoi soldi restano bloccati finché non confermi che è tutto ok. Hai 48 ore per verificare con calma.',
-      'Accetto carta, PayPal, Apple Pay e anche Klarna in 3 rate se preferisci. Tutto gestito da SoundMarket, io non vedo i dati della tua carta.',
-      'La Protezione Acquisti copre tutto: se arriva diverso da come descritto o danneggiato, rimborso integrale. Transazione sicura al 100%.'
+      'Il checkout di SoundMarket in questa versione è dimostrativo: non vengono eseguiti pagamenti reali. Non inserire dati di carte o credenziali reali.'
     ],
     audio: [
-      'Nella scheda c\u2019è il player con una demo registrata direttamente dallo strumento, senza post-produzione. Sentilo e dimmi che ne pensi.',
-      'Ho caricato un sample pulito: quello che senti è esattamente il timbro dello strumento. Se vuoi una prova specifica su un genere dimmelo che registro qualcosa.',
-      'Il suono è quello che ti aspetti da questo modello. Il player in scheda è fedele, registrato con setup standard. Per prove live posso organizzare una videochiamata.'
-    ],
-    specs: [
-      'Tutte le specifiche sono in scheda, stile Thomann: legno, pickup, scala, tasti, anno e paese di produzione. Se ti serve un dato particolare che non trovi, chiedimi.',
-      'È la versione esatta indicata nel titolo, con quella configurazione di fabbrica. Nessuna modifica aftermarket, tutto originale.',
-      'Ti confermo i dati tecnici: sono quelli riportati nella tabella. Ho verificato personalmente numero di serie e anno di produzione.'
-    ],
-    location: [
-      'Spedisco da {city}. Per il ritiro a mano sono disponibile in zona, previo appuntamento: così lo provi con calma e risparmi la spedizione.',
-      'Sono a {city}. Consegna a mano volentieri in centro, oppure spedizione assicurata in tutta Italia.',
-      'Zona {city}. Se sei vicino possiamo vederci, altrimenti corriere tracciato in 2-3 giorni.'
-    ],
-    bundle: [
-      'Se prendi più articoli dal mio profilo ti faccio uno sconto sulla spedizione combinata e limo qualcosa sul totale. Dimmi cosa ti interessa.',
-      'Per acquisti multipli sono flessibile: scrivimi quali pezzi vuoi abbinare e ti preparo un\u2019offerta dedicata.',
-      'I bundle li gestisco volentieri. Aggiungi gli altri articoli ai preferiti e ne parliamo, sicuramente troviamo un accordo.'
+      'Se nella scheda dell’articolo è presente un player o una demo, puoi ascoltarla direttamente da lì. Per una prova specifica chiedi al venditore un contenuto aggiuntivo.'
     ],
     accessories: [
-      'Sì, tutto quello che vedi elencato in descrizione è incluso: custodia, accessori originali e documentazione. Nulla di extra rispetto a quanto scritto.',
-      'La custodia è compresa nel prezzo, così come gli accessori originali. Se ti serve altro (tracolla, corde di ricambio) posso aggiungerlo a costo simbolico.',
-      'Confermo: alimentatore originale, custodia e manuale inclusi. Lo vendo completo, esattamente come quando l\u2019ho comprato.'
+      'Gli accessori inclusi sono quelli indicati nella descrizione dell’annuncio. Se un accessorio non è citato, chiedi conferma prima di considerarlo compreso.'
+    ],
+    returns: [
+      'Consulta la sezione Termini e condizioni / Rimborsi del progetto. Ricorda che SoundMarket è una demo didattica: le procedure mostrate non attivano resi o rimborsi reali.'
+    ],
+    testing: [
+      'La possibilità di provare o ritirare a mano va concordata con il venditore. Puoi chiedergli la città e un eventuale appuntamento prima di procedere.'
+    ],
+    bundle: [
+      'Puoi consultare gli altri annunci del venditore dal catalogo. Eventuali sconti per acquisti multipli vanno concordati in chat: non vengono applicati automaticamente.'
     ],
     fallback: [
-      'Bella domanda. Ti rispondo con precisione: fammi verificare un attimo e torno da te.',
-      'Su questo punto ti dico la mia: lo strumento è in ordine, ma se vuoi un dettaglio specifico dimmelo che controllo.',
-      'Preferisco essere trasparente: quello che so te lo dico subito, quello che devo verificare te lo confermo a breve.'
+      'Non ho riconosciuto bene la domanda e preferisco non darti un’informazione imprecisa. Usa una delle domande rapide qui sotto: disponibilità, condizioni, difetti, foto, specifiche, accessori, spedizione, prova o prezzo. In alternativa riformula indicando il dettaglio che ti interessa.'
     ]
   };
 
@@ -192,75 +198,86 @@ const SMChat = (() => {
   };
 
   const discountDecision = (amount, price) => {
-    if (!isFinite(amount)) return SMU.pick(['soft-yes', 'no', 'counter-ask']);
-    const r = amount / price;
-    if (r >= 0.93) return 'accept';
-    if (r >= 0.80) return 'counter';
+    if (!isFinite(amount) || !isFinite(price) || price <= 0) return 'ask';
+    const ratio = amount / price;
+    if (ratio >= 0.93) return 'accept';
+    if (ratio >= 0.80) return 'counter';
     return 'reject';
   };
 
   const buildReply = (userText, item) => {
     const intent = detect(userText);
-    const price = item ? item.price : 0;
-    const city = item && item.seller ? (item.seller.city || 'Milano') : 'Milano';
+    const price = item && isFinite(Number(item.price)) ? Number(item.price) : 0;
+    const seller = item && item.seller;
+    const city = seller && typeof seller === 'object' && seller.city ? seller.city : '';
 
-    /* Foto: risposta + invio immagini reali */
     if (intent === 'photos') {
-      const srcs = item ? item.images.slice(0, 3) : [];
+      const srcs = item && Array.isArray(item.images) ? item.images.filter(Boolean).slice(0, 4) : [];
+      if (!srcs.length) return { msgs: [{ f: 'them', t: 'Al momento non risultano altre immagini disponibili per questo annuncio. Puoi consultare la galleria nella scheda articolo oppure chiedere al venditore una foto specifica.', d: stamp(), ts: now() }] };
       return { msgs: [
-        { f: 'them', t: SMU.pick([
-          'Certo, ecco qualche scatto in più. Guarda i dettagli di tastiera, hardware e finitura, così vedi tutto.',
-          'Ti mando la galleria completa. Le foto sono recenti, fatte con luce naturale per non falsare i colori.',
-          'Ecco le foto ravvicinate che mi hai chiesto. Se vuoi un\u2019angolazione particolare dimmelo che ne faccio altre.'
-        ]), d: stamp(), ts: now() },
-        { f: 'them', kind: 'photos', srcs: srcs, t: 'Galleria fotografica dell\u2019articolo', d: stamp(), ts: now() + 1 }
+        { f: 'them', t: 'Certo, ti mostro le immagini disponibili nella scheda dell’articolo.', d: stamp(), ts: now() },
+        { f: 'them', kind: 'photos', srcs: srcs, t: 'Immagini dell’articolo', d: stamp(), ts: now() + 1 }
       ]};
     }
 
-    /* Sconto: negoziazione reale con offerta strutturata */
     if (intent === 'discount') {
       const amount = extractAmount(userText);
+      if (!price || !isFinite(amount)) {
+        return { msgs: [{ f: 'them', t: 'Il prezzo richiesto è indicato nella scheda. Se vuoi formulare una proposta precisa, premi «Offerta» in alto nella conversazione e inserisci la cifra che vorresti proporre. Così la trattativa viene registrata in modo chiaro.', d: stamp(), ts: now() }] };
+      }
       const decision = discountDecision(amount, price);
       if (decision === 'accept') {
         return { msgs: [
-          { f: 'them', t: 'Dai, ' + SMU.fmtMoney(amount) + ' ci può stare. Accetto: procedi pure al checkout con l\u2019importo concordato, ti spedisco domani.', d: stamp(), ts: now() },
-          { f: 'them', kind: 'offer', from: 'seller', amount: amount, status: 'pending', t: 'Prezzo concordato in trattativa', d: stamp(), ts: now() + 1 }
+          { f: 'them', t: 'La proposta di ' + SMU.fmtMoney(amount) + ' è compatibile con il margine simulato. Puoi procedere dal pulsante di checkout dell’offerta.', d: stamp(), ts: now() },
+          { f: 'them', kind: 'offer', from: 'seller', amount: amount, status: 'pending', t: 'Proposta del venditore (demo)', d: stamp(), ts: now() + 1 }
         ]};
       }
       if (decision === 'counter') {
         const counter = SMU.round2(Math.round((amount + price) / 2));
         return { msgs: [
-          { f: 'them', t: 'A ' + SMU.fmtMoney(amount) + ' proprio non riesco, ci rimetto troppo. Facciamo ' + SMU.fmtMoney(counter) + ' e chiudiamo: è il mio ultimo prezzo, spedizione inclusa.', d: stamp(), ts: now() },
-          { f: 'them', kind: 'offer', from: 'seller', amount: counter, status: 'pending', t: 'Controfferta del venditore', d: stamp(), ts: now() + 1 }
+          { f: 'them', t: 'La cifra è un po’ bassa. Nella simulazione posso proporre ' + SMU.fmtMoney(counter) + ' come controfferta.', d: stamp(), ts: now() },
+          { f: 'them', kind: 'offer', from: 'seller', amount: counter, status: 'pending', t: 'Controfferta simulata', d: stamp(), ts: now() + 1 }
         ]};
       }
-      if (decision === 'reject') {
-        return { msgs: [
-          { f: 'them', t: SMU.pick([
-            'Capisco la proposta ma ' + SMU.fmtMoney(amount) + ' è troppo sotto il valore di mercato per queste condizioni. Resto a ' + SMU.fmtMoney(price) + ', che è già onesto.',
-            'No, a quella cifra non me la sento. Lo strumento vale ' + SMU.fmtMoney(price) + ' e ho già avuto interesse a quel prezzo. Se ripensi fammi un fischio.'
-          ]), d: stamp(), ts: now() }
-        ]};
-      }
-      const d = SMU.pick(['soft-yes', 'no', 'counter-ask']);
-      if (d === 'soft-yes') {
-        const offer = SMU.round2(Math.round(price * 0.94));
-        return { msgs: [
-          { f: 'them', t: 'Un piccolo margine ce l\u2019ho. Posso scendere a ' + SMU.fmtMoney(offer) + ' se confermi oggi. Ti va?', d: stamp(), ts: now() },
-          { f: 'them', kind: 'offer', from: 'seller', amount: offer, status: 'pending', t: 'Proposta del venditore', d: stamp(), ts: now() + 1 }
-        ]};
-      }
-      if (d === 'no') {
-        return { msgs: [{ f: 'them', t: SMU.pick([
-          'Il prezzo è già calibrato sul mercato dell\u2019usato per questo grading, non ho margine di trattativa. Preferisco essere trasparente fin da subito.',
-          'Guarda, ho già messo il prezzo minimo sostenibile. Setup e verifica hanno un costo, quindi resto a ' + SMU.fmtMoney(price) + '.'
-        ]), d: stamp(), ts: now() }]};
-      }
-      return { msgs: [{ f: 'them', t: 'Sono aperto a valutare una proposta seria. Dimmi la tua cifra e ti rispondo sinceramente, senza giri di parole.', d: stamp(), ts: now() }]};
+      return { msgs: [{ f: 'them', t: 'La proposta è troppo distante dal prezzo indicato. Puoi formularne un’altra usando il pulsante «Offerta».', d: stamp(), ts: now() }]};
+    }
+
+    if (intent === 'price') {
+      return { msgs: [{ f: 'them', t: price ? 'Il prezzo indicato per questo articolo è ' + SMU.fmtMoney(price) + '. Eventuali proposte possono essere inviate con il pulsante «Offerta». Il totale finale è mostrato nel riepilogo del checkout.' : 'Il prezzo aggiornato è consultabile nella scheda dell’articolo.', d: stamp(), ts: now() }]};
+    }
+
+    if (intent === 'condition') {
+      const parts = [];
+      if (item && item.grading) parts.push('Grading dichiarato: ' + item.grading + '.');
+      const defects = item && item.condition && item.condition.difetti;
+      if (defects) parts.push('Difetti indicati: ' + defects + '.');
+      if (item && item.desc) parts.push('Descrizione del venditore: ' + item.desc);
+      if (!parts.length) parts.push('Per le condizioni fai riferimento al grading, alle fotografie e alla descrizione nella scheda. Per un dubbio specifico, chiedi conferma al venditore.');
+      return { msgs: [{ f: 'them', t: parts.join(' '), d: stamp(), ts: now() }]};
+    }
+
+    if (intent === 'specs') {
+      const specs = item && item.specs && typeof item.specs === 'object' ? Object.entries(item.specs).slice(0, 7) : [];
+      const details = specs.map(([name, value]) => name + ': ' + value).join(' · ');
+      const intro = item && item.brand ? item.brand + (item.year ? ' · ' + item.year : '') + '. ' : '';
+      const description = item && item.desc ? item.desc : '';
+      const text = intro + (details ? 'Specifiche: ' + details + '. ' : '') +
+        (!details && description ? description : '') +
+        (!details && !description ? 'Le specifiche disponibili sono riportate nella scheda dell’articolo.' : '');
+      return { msgs: [{ f: 'them', t: text, d: stamp(), ts: now() }]};
+    }
+
+    if (intent === 'accessories') {
+      const description = item && item.desc ? item.desc : '';
+      return { msgs: [{ f: 'them', t: description ? 'Nella descrizione dell’annuncio trovi ciò che è dichiarato in dotazione: ' + description + ' Per accessori non citati, chiedi conferma prima dell’acquisto.' : 'Gli accessori inclusi sono solo quelli indicati nella descrizione dell’annuncio. Per ciò che non è specificato, chiedi conferma al venditore.', d: stamp(), ts: now() }]};
+    }
+
+    if (intent === 'location') {
+      return { msgs: [{ f: 'them', t: city ? 'La città indicata per il venditore è ' + city + '. Per un ritiro a mano è comunque necessario concordare luogo e orario direttamente in chat.' : 'La città del venditore non è indicata nei dati disponibili. Puoi chiedergli direttamente la zona e concordare un eventuale ritiro a mano.', d: stamp(), ts: now() }]};
     }
 
     const pool = REPLIES[intent] || REPLIES.fallback;
-    return { msgs: [{ f: 'them', t: SMU.pick(pool).replace(/\{city\}/g, city), d: stamp(), ts: now() }]};
+    return { msgs: [{ f: 'them', t: SMU.pick(pool), d: stamp(), ts: now() }]};
   };
 
   /* ==========================================================
@@ -274,25 +291,45 @@ const SMChat = (() => {
   };
 
   const scheduleBot = (threadId, userText) => {
-    if (timers.has(threadId)) { clearTimeout(timers.get(threadId)); timers.delete(threadId); }
-    document.dispatchEvent(new CustomEvent('sm:typing', { detail: { threadId: threadId, on: true } }));
-    const delay = 1200 + Math.random() * 1600;
-    const timer = setTimeout(() => {
-      timers.delete(threadId);
-      document.dispatchEvent(new CustomEvent('sm:typing', { detail: { threadId: threadId, on: false } }));
-      const t = byId(threadId);
-      if (!t) return;
-      const item = window.SMApp && SMApp.findItem ? SMApp.findItem(t.sku) : null;
-      const reply = buildReply(userText, item);
-      const list = threads();
-      const th = list.find(x => x.id === threadId);
-      reply.msgs.forEach(m => th.msgs.push(m));
-      th.updatedAt = now();
-      if (!(window.SMApp && SMApp.isViewingThread && SMApp.isViewingThread(threadId))) th.unread = (th.unread || 0) + 1;
-      save(list);
-      document.dispatchEvent(new CustomEvent('sm:chat', { detail: { threadId: threadId } }));
-    }, delay);
-    timers.set(threadId, timer);
+    const queue = replyQueues.get(threadId) || [];
+    queue.push(String(userText || ''));
+    replyQueues.set(threadId, queue);
+    if (timers.has(threadId)) return;
+
+    setTyping(threadId, true);
+    const processNext = () => {
+      const pending = replyQueues.get(threadId) || [];
+      if (!pending.length) {
+        replyQueues.delete(threadId);
+        timers.delete(threadId);
+        setTyping(threadId, false);
+        return;
+      }
+
+      const currentText = pending.shift();
+      const timer = setTimeout(() => {
+        timers.delete(threadId);
+        const currentThread = byId(threadId);
+        if (currentThread) {
+          const item = appFindItem(currentThread.sku);
+          const reply = buildReply(currentText, item);
+          const list = threads();
+          const target = list.find(x => x.id === threadId);
+          if (target) {
+            if (!Array.isArray(target.msgs)) target.msgs = [];
+            reply.msgs.forEach(message => target.msgs.push(message));
+            target.updatedAt = now();
+            if (!appIsViewingThread(threadId)) target.unread = (target.unread || 0) + 1;
+            save(list);
+            document.dispatchEvent(new CustomEvent('sm:chat', { detail: { threadId: threadId } }));
+          }
+        }
+        processNext();
+      }, 750 + Math.random() * 500);
+      timers.set(threadId, timer);
+    };
+
+    processNext();
   };
 
   /* ---------- Offerte vincolanti ---------- */
@@ -300,15 +337,12 @@ const SMChat = (() => {
     const t = push(threadId, { f: 'me', kind: 'offer', from: 'me', amount: amount, status: 'pending', t: 'Offerta vincolante inviata', d: stamp(), ts: now() });
     if (!t) return;
     document.dispatchEvent(new CustomEvent('sm:chat', { detail: { threadId: threadId } }));
-    if (timers.has(threadId)) { clearTimeout(timers.get(threadId)); timers.delete(threadId); }
-    document.dispatchEvent(new CustomEvent('sm:typing', { detail: { threadId: threadId, on: true } }));
+    setTyping(threadId, true);
     const timer = setTimeout(() => {
-      timers.delete(threadId);
-      document.dispatchEvent(new CustomEvent('sm:typing', { detail: { threadId: threadId, on: false } }));
       const list = threads();
       const th = list.find(x => x.id === threadId);
-      if (!th) return;
-      const item = window.SMApp && SMApp.findItem ? SMApp.findItem(th.sku) : null;
+      if (!th) { setTyping(threadId, false); return; }
+      const item = appFindItem(th.sku);
       const price = item ? item.price : amount;
       const mine = [...th.msgs].reverse().find(m => m.kind === 'offer' && m.from === 'me' && m.status === 'pending');
       const decision = discountDecision(amount, price);
@@ -325,11 +359,11 @@ const SMChat = (() => {
         th.msgs.push({ f: 'them', t: 'Mi dispiace, ' + SMU.fmtMoney(amount) + ' non è fattibile. Il prezzo resta ' + SMU.fmtMoney(price) + ', che è già competitivo per queste condizioni.', d: stamp(), ts: now() });
       }
       th.updatedAt = now();
-      if (!(window.SMApp && SMApp.isViewingThread && SMApp.isViewingThread(threadId))) th.unread = (th.unread || 0) + 1;
+      if (!appIsViewingThread(threadId)) th.unread = (th.unread || 0) + 1;
       save(list);
       document.dispatchEvent(new CustomEvent('sm:chat', { detail: { threadId: threadId } }));
-    }, 1600 + Math.random() * 1000);
-    timers.set(threadId, timer);
+      setTyping(threadId, false);
+    }, 1100 + Math.random() * 500);
   };
 
   const respondSellerOffer = (threadId, msgTs, action) => {
