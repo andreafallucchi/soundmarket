@@ -749,7 +749,15 @@ function rerender() { try { if (typeof SMApp !== 'undefined' && SMApp.renderAll)
   }
   var pending = [];
   function queueRetry(k, v, previous) {
-    pending.push([k, v, previous]);
+    // Mantiene un solo tentativo pendente per chiave: per gli annunci
+    // è sempre preferibile riprovare l'ultima lista completa.
+    var existing = -1;
+    for (var i = 0; i < pending.length; i++) {
+      if (pending[i][0] === k) { existing = i; break; }
+    }
+    var job = [k, v, previous];
+    if (existing >= 0) pending[existing] = job;
+    else pending.push(job);
     clearTimeout(retryTimer);
     retryTimer = setTimeout(flushRetry, 15000);
   }
@@ -869,7 +877,7 @@ function rerender() { try { if (typeof SMApp !== 'undefined' && SMApp.renderAll)
     ui.overlay.addEventListener('click', function (e) { if (e.target === ui.overlay) closePanel(); });
     ui.overlay.querySelector('[data-a="sync"]').addEventListener('click', function () {
       setStatus('sync');
-      pullItems().then(function () { return pullOrders(); }).then(function () { return syncItems(load('sm.userItems', [])); })
+      pullItems().then(function () { return pullOrders(); }).then(function () { return window.SMCloud.syncItems(load('sm.userItems', [])); })
         .then(function () { return refreshCounts(); })
         .then(function () { setStatus('online'); state.lastSync = now(); renderStatus(); toast('Sincronizzazione completata.', 'success'); })
         .catch(function (e) { setStatus('offline'); log('Sync manuale fallita: ' + netHint(e), 'err'); });
@@ -1038,19 +1046,16 @@ function rerender() { try { if (typeof SMApp !== 'undefined' && SMApp.renderAll)
   window.SMCloud = {
     get client() { return client; },
     get state() { return state; },
-    sync: function () { return pullItems().then(function () { return syncItems(load('sm.userItems', [])); }).then(function () { return pullOrders(); }).then(refreshCounts); },
+    sync: function () { return pullItems().then(function () { return window.SMCloud.syncItems(load('sm.userItems', [])); }).then(function () { return pullOrders(); }).then(refreshCounts); },
     uploadImages: uploadListingImages,
     syncItems: function (list, previous) {
-  return syncItems(
-    Array.isArray(list)
-      ? list
-      : load('sm.userItems', []),
-
-    Array.isArray(previous)
-      ? previous
-      : []
-  );
-},
+      var items = Array.isArray(list) ? list : load('sm.userItems', []);
+      var before = Array.isArray(previous) ? previous : [];
+      return syncItems(items, before).catch(function (error) {
+        queueRetry('sm.userItems', items, before);
+        throw error;
+      });
+    },
     seed: function () { return seedIfEmpty(true).then(refreshCounts); },
     open: openPanel
   };
