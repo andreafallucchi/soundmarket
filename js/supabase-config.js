@@ -481,43 +481,61 @@ function rerender() { try { if (window.SMApp && SMApp.renderAll) SMApp.renderAll
   
   // Le inserzioni condivise includono ora gli URL persistenti nel bucket listing-images.
   function syncItems(list, previous) {
+    list = Array.isArray(list) ? list : [];
+    previous = Array.isArray(previous) ? previous : [];
+
     var activeUser = me();
     if (!activeUser || !activeUser.email) {
-      log('Sincronizzazione annunci sospesa: sessione utente non disponibile.', 'warn');
-      return Promise.resolve(null);
+      log('Sincronizzazione sospesa: nessuna sessione utente attiva.', 'warn');
+      return Promise.resolve({ saved: 0, removed: 0, pending: true });
     }
+
     var email = String(activeUser.email).trim().toLowerCase();
-    var owned = (list || []).filter(function (item) {
-      return item && item.sku && !item.seed && item.sellerEmail && String(item.sellerEmail).trim().toLowerCase() === email;
+    var owned = list.filter(function (item) {
+      return item && item.sku && !item.seed && item.sellerEmail &&
+        String(item.sellerEmail).trim().toLowerCase() === email;
     });
-     var owned = (list || []).filter(function (item) {
-  return item && item.sku && !item.seed &&
-    item.sellerEmail &&
-    String(item.sellerEmail).trim().toLowerCase() === email;
-});
 
-// DIAGNOSTICA SINCRONIZZAZIONE
-log(
-  'Sincronizzazione annunci: ' +
-  owned.length +
-  ' annunci associati all’account ' +
-  email + '.',
-  owned.length ? 'info' : 'warn'
-);
+    log(
+      'Sincronizzazione annunci: ' + owned.length +
+      ' annunci associati all’account ' + email + '.',
+      owned.length ? 'info' : 'warn'
+    );
 
-return ensureUser().then(function (uid) {
-  if (!uid) throw new Error('Profilo venditore cloud non disponibile.');
+    // Se il sito viene usato mentre la connessione è ancora in avvio,
+    // non scartare l'annuncio: afterConnect riproverà la sincronizzazione.
+    if (!client || !client.storage) {
+      log('Cloud non ancora pronto: annunci mantenuti in locale e messi in attesa della connessione.', 'warn');
+      return Promise.resolve({ saved: 0, removed: 0, pending: true });
+    }
+
     return ensureUser().then(function (uid) {
       if (!uid) throw new Error('Profilo venditore cloud non disponibile.');
+
       var chain = Promise.resolve();
       var savedCount = 0;
+
       owned.forEach(function (item) {
         chain = chain.then(function () {
-          return uploadListingImages(item.images, item.sku).then(function (imageUrls) {
-            if ((item.images || []).length && !imageUrls.length) {
-              throw new Error('Nessuna fotografia valida da sincronizzare per ' + item.sku + '.');
+          var sourceImages = Array.isArray(item.images) ? item.images : [];
+
+          log(
+            'Annuncio ' + item.sku + ': caricamento di ' + sourceImages.length + ' foto su Storage.',
+            'info'
+          );
+
+          return uploadListingImages(sourceImages, item.sku).then(function (imageUrls) {
+            if (sourceImages.length !== imageUrls.length) {
+              throw new Error(
+                'Caricamento foto incompleto per ' + item.sku +
+                ': ' + imageUrls.length + ' di ' + sourceImages.length + ' foto trasferite.'
+              );
             }
-            if (imageUrls.length) item.images = imageUrls;
+
+            // Gli URL permanenti vengono salvati sia nell'annuncio cloud
+            // sia nella copia locale, così gli altri browser vedono le foto.
+            item.images = imageUrls;
+
             var row = {
               sku: item.sku,
               categoria: item.category,
@@ -530,57 +548,82 @@ return ensureUser().then(function (uid) {
               id_venditore: uid,
               immagini: imageUrls
             };
-            // Evita che un conflitto SKU trasferisca o sovrascriva l'annuncio
-            // di un altro venditore. La verifica resta dimostrativa finché
-            // l'app non usa Supabase Auth + policy RLS per proprietario.
-            return client.from('articoli').select('id,id_venditore').eq('sku', item.sku).maybeSingle().then(function (found) {
-              if (found.error) throw found.error;
-              var write;
-              if (found.data) {
-                if (String(found.data.id_venditore || '') !== String(uid)) {
-                  throw new Error('Codice annuncio già associato a un altro venditore: ' + item.sku + '.');
+
+            return client.from('articoli')
+              .select('id,id_venditore')
+              .eq('sku', item.sku)
+              .maybeSingle()
+              .then(function (found) {
+                if (found.error) throw found.error;
+
+                var write;
+                if (found.data) {
+                  if (String(found.data.id_venditore || '') !== String(uid)) {
+                    throw new Error('Codice annuncio già associato a un altro venditore: ' + item.sku + '.');
+                  }
+                  write = client.from('articoli')
+                    .update(row)
+                    .eq('id', found.data.id)
+                    .eq('id_venditore', uid)
+                    .select('id')
+                    .single();
+                } else {
+                  write = client.from('articoli').insert(row).select('id').single();
                 }
-                write = client.from('articoli').update(row).eq('id', found.data.id).eq('id_venditore', uid).select('id').single();
-              } else {
-                write = client.from('articoli').insert(row).select('id').single();
-              }
-              return write.then(function (result) {
-                if (result.error) throw result.error;
-                if (result.data && result.data.id) map.sku[item.sku] = result.data.id;
-                savedCount++;
+
+                return write.then(function (result) {
+                  if (result.error) throw result.error;
+                  if (result.data && result.data.id) map.sku[item.sku] = result.data.id;
+                  savedCount++;
+                  log('Annuncio ' + item.sku + ' salvato nel database con ' + imageUrls.length + ' foto.', 'ok');
+                });
               });
-            });
           }).catch(function (error) {
-            log('Errore sync articolo ' + item.sku + ': ' + netHint(error), 'err');
+            var detail = error && error.message ? error.message : String(error);
+            log('Errore sync articolo ' + item.sku + ': ' + detail, 'err');
             throw error;
           });
         });
       });
+
       return chain.then(function () {
-        // Dopo l'upload sostituisce le data URL locali con URL permanenti, riducendo il peso
-        // di localStorage e facendo sì che ogni browser utilizzi la stessa risorsa.
-        try { localStorage.setItem('sm.userItems', JSON.stringify(list || [])); }
-        catch (e) { log('Impossibile aggiornare la cache locale delle inserzioni: ' + e.message, 'warn'); }
+        try {
+          localStorage.setItem('sm.userItems', JSON.stringify(list));
+        } catch (e) {
+          log('Impossibile aggiornare la cache locale delle inserzioni: ' + e.message, 'warn');
+        }
+
         save(LS_MAP, map);
+
         var currentSkus = {};
         owned.forEach(function (item) { currentSkus[item.sku] = true; });
-        var removed = (previous || []).filter(function (item) {
+
+        var removed = previous.filter(function (item) {
           return item && item.sku && !item.seed && item.sellerEmail &&
-            String(item.sellerEmail).trim().toLowerCase() === email && !currentSkus[item.sku];
+            String(item.sellerEmail).trim().toLowerCase() === email &&
+            !currentSkus[item.sku];
         });
+
         var deletionChain = Promise.resolve();
         removed.forEach(function (item) {
           deletionChain = deletionChain.then(function () {
-            return client.from('articoli').delete().eq('sku', item.sku).eq('id_venditore', uid).then(function (result) {
-              if (result.error) throw result.error;
-              delete map.sku[item.sku];
-            });
+            return client.from('articoli')
+              .delete()
+              .eq('sku', item.sku)
+              .eq('id_venditore', uid)
+              .then(function (result) {
+                if (result.error) throw result.error;
+                delete map.sku[item.sku];
+              });
           });
         });
+
         return deletionChain.then(function () {
           save(LS_MAP, map);
-          if (savedCount || removed.length) log('Cloud sincronizzato: ' + savedCount + ' inserzioni aggiornate, ' + removed.length + ' rimosse.', 'ok');
-          return { saved: savedCount, removed: removed.length };
+          if (savedCount || removed.length) {
+            log('Cloud sincronizzato: ' + savedCount + ' inserzioni aggiornate, ' + removed.length + ' rimosse.', 'ok');
+          }
+          return { saved: savedCount, removed: removed.length, pending: false };
         });
       });
     });
