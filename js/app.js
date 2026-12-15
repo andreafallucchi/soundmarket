@@ -26,39 +26,33 @@ const SMApp = (() => {
 const saveItems = (l) => {
   const previous = userItems();
   const saved = store.set(K.it, l);
-
   const cloud = window.SMCloud;
 
-  // Sincronizzazione esplicita con Supabase.
-  if (
-    cloud &&
-    cloud.client &&
-    typeof cloud.syncItems === 'function'
-  ) {
+  // Non controllare cloud.client qui: potrebbe essere ancora in inizializzazione.
+  // syncItems conserva l'annuncio in locale e la sincronizzazione iniziale lo riprende.
+  if (cloud && typeof cloud.syncItems === 'function') {
     cloud.syncItems(l, previous)
       .then((result) => {
-        if (result && (result.saved || result.removed)) {
-          console.info(
-            '[SoundMarket] Annunci sincronizzati:',
-            result
-          );
+        if (result && result.pending) {
+          console.info('[SoundMarket] Annuncio mantenuto in locale: sincronizzazione in attesa del Cloud.');
+        } else if (result && (result.saved || result.removed)) {
+          console.info('[SoundMarket] Annunci sincronizzati:', result);
         }
       })
       .catch((error) => {
-        console.error(
-          '[SoundMarket] Errore sincronizzazione:',
-          error
-        );
-
-        const message = error && error.message
-          ? error.message
-          : 'Errore sconosciuto';
-
+        console.error('[SoundMarket] Errore sincronizzazione annunci:', error);
+        const message = error && error.message ? error.message : 'Errore sconosciuto';
         SMU.toast(
           'Annuncio salvato localmente ma non condiviso: ' + message,
           { type: 'warning' }
         );
       });
+  } else {
+    console.warn('[SoundMarket] Modulo Cloud non disponibile: annuncio salvato solo in questo browser.');
+    SMU.toast(
+      'Annuncio salvato in questo browser. Ricaricare la pagina quando la connessione Cloud è disponibile.',
+      { type: 'warning' }
+    );
   }
 
   return saved;
